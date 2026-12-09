@@ -11,7 +11,9 @@
 - QR-код и шестизначный код для подключения;
 - синхронные вопросы и ответы на телефонах;
 - анонимная авторизация Firebase;
-- хранение авторских викторин в браузере, импорт и экспорт JSON.
+- хранение каталога авторских викторин в Firestore;
+- отдельный вход администратора и дополнительные учётные записи авторов;
+- импорт и экспорт JSON доступны только авторам викторин.
 
 ## Публикация сайта
 
@@ -26,15 +28,15 @@
 Для самостоятельного подключения в другом проекте:
 
 1. Создайте Firebase Web App.
-2. В Authentication → Sign-in method включите **Anonymous**.
+2. В Authentication → Sign-in method включите **Anonymous** и **Email/Password**.
 3. В Authentication → Settings → Authorized domains добавьте домен сайта, например `username.github.io`.
 4. Создайте базу **Cloud Firestore** в режиме Production.
 5. Добавьте SDK `firebase-firestore-compat.js` в страницу и укажите Web App config в `index.html`.
-6. В Firestore → Rules опубликуйте следующие правила.
+6. В Firestore → Rules опубликуйте правила из файла `firestore.rules` (также приведены ниже).
 
 ## Правила Firestore
 
-Правила дают вошедшему анонимно пользователю доступ к комнате по известному шестизначному коду и позволяют ему создать собственный профиль и отправлять по одному ответу на каждый текущий вопрос. Ведущий управляет состоянием игры и очками. Список игроков и ответов читается только ведущим; зрителям таблица лидеров передаётся вместе с публичным состоянием игры.
+Авторские викторины и запуск комнат разрешены только администратору и учётным записям авторов, которые он создал. Зрители сохраняют доступ к подключению к комнате, собственному никнейму и отправке одного ответа на текущий вопрос. Они не могут просматривать каталог, создавать комнаты или менять викторины.
 
 ```javascript
 rules_version = '2';
@@ -43,15 +45,33 @@ service cloud.firestore {
     function signedIn() {
       return request.auth != null;
     }
+    function isRootAdmin() {
+      return signedIn() && request.auth.token.email == 'admin@kvizarium-b6b9d.firebaseapp.com';
+    }
+    function isQuizEditor() {
+      return isRootAdmin() ||
+        (signedIn() && exists(/databases/$(database)/documents/quizEditors/$(request.auth.uid)));
+    }
     function isHost(roomId) {
       return signedIn() &&
         get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
     }
 
+    match /quizEditors/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isRootAdmin());
+      allow list: if isRootAdmin();
+      allow create, update, delete: if isRootAdmin();
+    }
+
+    match /adminQuizzes/{quizId} {
+      allow get, list: if isQuizEditor();
+      allow create, update, delete: if isQuizEditor();
+    }
+
     match /rooms/{roomId} {
       allow get: if signedIn();
       allow list: if false;
-      allow create: if signedIn()
+      allow create: if isQuizEditor()
         && request.resource.data.keys().hasOnly(['hostUid', 'public'])
         && request.resource.data.hostUid == request.auth.uid
         && request.resource.data.public.status == 'lobby';
@@ -133,6 +153,10 @@ service cloud.firestore {
 4. Нажмите **«Начать викторину»**. Вопрос и варианты появятся на телефонах, ответ принимается только один раз.
 5. После таймера ведущий показывает правильный ответ и рейтинг, затем запускает следующий вопрос.
 
-Вкладку ведущего оставьте открытой до конца игры. Викторины хранятся в браузере ведущего; комнаты Firestore можно удалить после мероприятия через Firebase Console.
+Вкладку ведущего оставьте открытой до конца игры. Каталог авторских викторин хранится в Firestore и доступен только администраторам/авторам. Комнаты Firestore можно удалить после мероприятия через Firebase Console.
+
+## Вход администратора и авторов
+
+Главный логин — `admin`; его Firebase Auth email формируется сайтом как `admin@kvizarium-b6b9d.firebaseapp.com`. Пароль задаётся только в Firebase Authentication и не хранится в коде. Чтобы выдать сотруднику права, войдите как `admin`, нажмите **«Учётные записи авторов»** и создайте отдельный логин с временным паролем. Автор сможет редактировать общий каталог и запускать игры. В этом же списке администратор может отозвать права; пользователь останется обычным игроком. Не выдавайте сотрудникам пароль главного администратора.
 
 Самостоятельный шаблон с собственным оформлением; он не копирует бренд или исходный код MyQuiz.

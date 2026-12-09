@@ -21,7 +21,7 @@
 
 ## Firebase
 
-Онлайн-игра использует Cloud Firestore в бесплатном проекте Firebase `kvizarium-b6b9d` (регион `europe-west1`, Бельгия). Web App config загружается из `firebase-config.js`. Ключ конфигурации публичен, поэтому защиту обеспечивают правила Firestore.
+Онлайн-игра использует Cloud Firestore в бесплатном проекте Firebase `kvizarium-b6b9d` (регион `europe-west1`, Бельгия). Firebase Web App config задан в `index.html`. Ключ конфигурации публичен, поэтому защиту обеспечивают правила Firestore.
 
 Для самостоятельного подключения в другом проекте:
 
@@ -29,7 +29,7 @@
 2. В Authentication → Sign-in method включите **Anonymous**.
 3. В Authentication → Settings → Authorized domains добавьте домен сайта, например `username.github.io`.
 4. Создайте базу **Cloud Firestore** в режиме Production.
-5. Добавьте SDK `firebase-firestore-compat.js` в страницу и перенесите Web App config в `firebase-config.js`.
+5. Добавьте SDK `firebase-firestore-compat.js` в страницу и укажите Web App config в `index.html`.
 6. В Firestore → Rules опубликуйте следующие правила.
 
 ## Правила Firestore

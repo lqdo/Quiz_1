@@ -1,1 +1,11 @@
-// Public Firebase Web App settings for Kvizarium.\n// Firestore Rules and Firebase Authentication control access.\nwindow.KVIZ_FIREBASE_CONFIG = {\n  apiKey: "AIzaSyBcAg8zSyUmFqfyeI0_T7x6hYKjhCayUXg",\n  authDomain: "kvizarium-b6b9d.firebaseapp.com",\n  databaseURL: "https://kvizarium-b6b9d-default-rtdb.europe-west1.firebasedatabase.app",\n  projectId: "kvizarium-b6b9d",\n  storageBucket: "kvizarium-b6b9d.firebasestorage.app",\n  messagingSenderId: "446732030105",\n  appId: "1:446732030105:web:797a13791b650559e82808"\n};\n
+// Public Firebase Web App settings for Kvizarium.
+// Firestore Rules and Firebase Authentication control access.
+window.KVIZ_FIREBASE_CONFIG = {
+  apiKey: "AIzaSyBcAg8zSyUmFqfyeI0_T7x6hYKjhCayUXg",
+  authDomain: "kvizarium-b6b9d.firebaseapp.com",
+  databaseURL: "https://kvizarium-b6b9d-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "kvizarium-b6b9d",
+  storageBucket: "kvizarium-b6b9d.firebasestorage.app",
+  messagingSenderId: "446732030105",
+  appId: "1:446732030105:web:797a13791b650559e82808"
+};

@@ -121,7 +121,7 @@
         await batch.commit();
       } else {
         quizzes = snap.docs.map(doc => Object.assign({ id: doc.id }, doc.data()));
-        localStorage.setItem('kvizarium_quizzes_v1', JSON.stringify(quizzes));
+        cacheCloudQuiz();
       }
       window.render();
     } catch (error) {
@@ -181,10 +181,21 @@
     if (!isEditor()) { window.toast('Только автор викторин может их создавать и изменять.'); return; }
     return originalStartEdit(id);
   };
-  window.save = function() { originalSave(); if (isEditor()) persistCatalog(); };
+  function cacheCloudQuiz(quiz) {
+    try { originalSave(quiz); }
+    catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
+  }
+  window.save = function(quiz) {
+    if (quiz && isEditor()) {
+      const id = String(quiz.id).replaceAll('/', '_');
+      return db.collection('adminQuizzes').doc(id).set(quiz).then(() => cacheCloudQuiz(quiz));
+    }
+    originalSave(quiz);
+    if (isEditor()) return persistCatalog();
+  };
   window.saveQuiz = function() {
     if (!isEditor()) { window.toast('Только автор викторин может сохранять изменения.'); return; }
-    originalSaveQuiz();
+    return originalSaveQuiz();
   };
   window.importFile = function(file) {
     if (!isEditor()) { window.toast('Импорт доступен только автору викторин.'); return; }

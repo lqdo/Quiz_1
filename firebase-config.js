@@ -1,9 +1,11 @@
-// Paste the Firebase Web App config from Firebase Console here before publishing.
-// This config is public client-side information; protect the database with the Rules in README.md.
+// Firebase Web App settings for Kvizarium.
+// This client config is public; database access is controlled by Realtime Database Rules.
 window.KVIZ_FIREBASE_CONFIG = {
-  apiKey: "PASTE_API_KEY",
-  authDomain: "your-project.firebaseapp.com",
-  databaseURL: "https://your-project-default-rtdb.firebaseio.com",
-  projectId: "your-project",
-  appId: "PASTE_APP_ID"
+  apiKey: "AIzaSyBcAg8zSyUmFqfyeI0_T7x6hYKjhCayUXg",
+  authDomain: "kvizarium-b6b9d.firebaseapp.com",
+  databaseURL: "https://kvizarium-b6b9d-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId: "kvizarium-b6b9d",
+  storageBucket: "kvizarium-b6b9d.firebasestorage.app",
+  messagingSenderId: "446732030105",
+  appId: "1:446732030105:web:797a13791b650559e82808"
 };

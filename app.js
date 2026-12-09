@@ -213,7 +213,7 @@ async function ensureFirebase(){
  const cfg=JSON.parse(localStorage.getItem('kviz_firebase_config')||'null')||window.KVIZ_FIREBASE_CONFIG;
  if(!cfg||!cfg.apiKey||cfg.apiKey.startsWith('PASTE_')||!cfg.projectId)throw new Error('Внесите Firebase Web App config в firebase-config.js.');
  if(!window.firebase)throw new Error('Не загрузились библиотеки Firebase. Проверьте интернет-подключение.');
- if(firebaseApp&&firebaseApp.options.projectId!==cfg.projectId){await firebaseApp.delete();firebaseApp=null;firebaseAuth=null;firebaseDb=null;currentUser=null}
+ if(firebaseApp&&firebaseApp.options.projectId!==cfg.projectId){await firebaseApp.delete();firebaseApp=null;firebaseAuth=null;firebaseDb=null;firebaseStore=null;currentUser=null}
  if(!firebaseApp){firebaseApp=firebase.apps.length?firebase.app():firebase.initializeApp(cfg);firebaseAuth=firebase.auth();firebaseStore=firebase.firestore();firebaseDb={ref:firestoreRoomRef,collection:firebaseStore.collection.bind(firebaseStore),batch:firebaseStore.batch.bind(firebaseStore),runTransaction:firebaseStore.runTransaction.bind(firebaseStore)}}
  if(!currentUser){const cred=await firebaseAuth.signInAnonymously();currentUser=cred.user}
  return currentUser
@@ -227,7 +227,7 @@ async function createLiveRoom(id){
   for(let i=0;i<8;i++){code=String(Math.floor(100000+Math.random()*900000));ref=firebaseDb.collection('rooms').doc(code);if(!(await ref.get()).exists)break;code=null}
   if(!code)throw new Error('Не удалось подобрать свободный код. Попробуйте ещё раз.');
   const hostQuiz=structuredClone(quiz);if(hostQuiz.shuffle)hostQuiz.questions.sort(()=>Math.random()-.5);
-  await ref.create({hostUid:user.uid,public:{title:quiz.title,status:'lobby',idx:-1,total:quiz.questions.length,updatedAt:Date.now(),leaderboard:[]}});
+  await ref.set({hostUid:user.uid,public:{title:quiz.title,status:'lobby',idx:-1,total:quiz.questions.length,updatedAt:Date.now(),leaderboard:[]}});
   localStorage.setItem('kviz_host_'+code,JSON.stringify(hostQuiz));liveRoom={code,role:'host',uid:user.uid,quiz:hostQuiz};roomPublic={title:quiz.title,status:'lobby',idx:-1,total:quiz.questions.length,leaderboard:[]};roomPlayers={};roomAnswers={};location.hash='host='+code;watchHostRoom();setView('host')
  }catch(e){liveError(e)}
 }
@@ -287,7 +287,7 @@ function leaderboardHtml(){
  return '<div class="leaderboard">'+(list.length?list.map((p,i)=>'<div class="leader-row"><span class="leader-rank">'+(i+1)+'</span><b>'+esc(p.nickname||'Игрок')+'</b><strong>'+Number(p.score||0)+'</strong></div>').join(''):'<p class="tip">Пока нет игроков</p>')+'</div>'
 }
 function saveFirebaseConfig(){
- try{const cfg=JSON.parse(document.getElementById('firebase-config').value);if(!cfg.apiKey||!cfg.projectId)throw new Error('В конфигурации должны быть apiKey и projectId.');localStorage.setItem('kviz_firebase_config',JSON.stringify(cfg));firebaseApp=null;firebaseAuth=null;firebaseDb=null;currentUser=null;toast('Настройки сохранены. Подключение будет при запуске игры.')}catch(e){liveError(e)}
+ try{const cfg=JSON.parse(document.getElementById('firebase-config').value);if(!cfg.apiKey||!cfg.projectId)throw new Error('В конфигурации должны быть apiKey и projectId.');localStorage.setItem('kviz_firebase_config',JSON.stringify(cfg));firebaseApp=null;firebaseAuth=null;firebaseDb=null;firebaseStore=null;currentUser=null;toast('Настройки сохранены. Подключение будет при запуске игры.')}catch(e){liveError(e)}
 }
 function settingsHtml(){
  const raw=localStorage.getItem('kviz_firebase_config')||JSON.stringify(window.KVIZ_FIREBASE_CONFIG||{},null,2);

@@ -3,9 +3,9 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#10121b" />
-  <meta name="description" content="Создавайте и проводите собственные викторины" />
-  <title>Квизариум — конструктор викторин</title>
+  <meta name="theme-color" content="#180f11" />
+  <meta name="description" content="Кинотеатр «Центральный» приглашает играть в общие викторины в зале и на телефоне" />
+  <title>Кинотеатр «Центральный» — викторины</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -29,20 +29,20 @@
 <body>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#" data-action="home"><span class="brand-mark">Q</span><span>квизариум</span></a>
-      <div class="workspace-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <a class="brand" href="#" data-action="home"><span class="brand-mark">Ц</span><span class="brand-name"><small>КИНОТЕАТР</small><b>ЦЕНТРАЛЬНЫЙ</b></span></a>
+      <div class="workspace-label">ОНЛАЙН-ВИКТОРИНЫ</div>
       <nav class="nav">
         <button class="nav-item active" data-action="home"><span class="nav-icon">▦</span>Мои викторины</button>
         <button class="nav-item" data-action="join"><span class="nav-icon">↗</span>Войти в игру</button>
         <button class="nav-item" data-action="library"><span class="nav-icon">▤</span>Шаблоны</button>
       </nav>
       <div class="sidebar-bottom">
-        <div class="help-card"><span class="help-spark">✦</span><b>Всё готово к игре?</b><p>Создайте викторину и поделитесь ей с друзьями.</p><button class="text-button" data-action="new">Создать квиз <span>→</span></button></div>
-        <div class="profile"><div class="avatar">К</div><div><b>Мой аккаунт</b><small>Бесплатный тариф</small></div><span class="dots">•••</span></div>
+        <div class="help-card"><span class="help-spark">✦</span><b>Играем вместе</b><p>Создайте викторину для гостей кинотеатра.</p><button class="text-button" data-action="new">Новая викторина <span>→</span></button></div>
+        <div class="profile"><div class="avatar">Ц</div><div><b>Гость кинотеатра</b><small>Бесплатный тариф</small></div><span class="dots">•••</span></div>
       </div>
     </aside>
     <main class="main-area">
-      <header class="topbar"><button class="mobile-menu" data-action="menu">☰</button><div class="crumb">Рабочее пространство <span>/</span> <b id="crumb-current">Мои викторины</b></div><div class="top-actions"><button class="icon-button" title="Помощь">?</button><div class="avatar small-avatar">К</div></div></header>
+      <header class="topbar"><button class="mobile-menu" data-action="menu">☰</button><div class="crumb">Кинотеатр «Центральный» <span>/</span> <b id="crumb-current">Мои викторины</b></div><div class="top-actions"><button class="icon-button" title="Помощь">?</button><div class="avatar small-avatar">Ц</div></div></header>
       <section id="app" class="content"></section>
     </main>
   </div>

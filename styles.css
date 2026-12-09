@@ -16,15 +16,57 @@
 .quiz-guest .sidebar .help-card { display: none; }
 .quiz-guest .sidebar-bottom { margin-top: auto; }
 .quiz-guest .profile .text-button { margin-left: auto; }
-.public-gate { max-width: 760px; margin: clamp(24px, 9vh, 100px) auto; padding: clamp(24px, 5vw, 56px); border: 1px solid var(--line, #eadbd2); border-radius: 24px; background: var(--surface, #fff); box-shadow: 0 18px 48px rgba(48,22,18,.08); }
+.public-gate {
+  max-width: 760px;
+  margin: clamp(24px, 9vh, 100px) auto;
+  padding: clamp(24px, 5vw, 56px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 16px 40px #0003;
+}
+.public-gate:has(> .auth-form) {
+  max-width: 34rem;
+  padding: clamp(24px, 4vw, 40px);
+}
 .public-gate .page-title { margin: 12px 0; }
 .public-gate .subhead { max-width: 610px; line-height: 1.65; }
+.public-gate .tip { color: var(--muted); }
 .public-actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 12px; }
-.auth-form { display: grid; gap: 16px; max-width: 440px; margin-top: 24px; }
-.auth-form label { display: grid; gap: 8px; color: var(--ink, #241916); font-weight: 700; }
-.auth-form input { width: 100%; min-height: 48px; padding: 12px 14px; border: 1px solid var(--line, #eadbd2); border-radius: 12px; background: #fff; font: inherit; }
-.auth-form input:focus { outline: 3px solid rgba(184,137,72,.25); border-color: #b88948; }
-.auth-error { color: #a52e28; font-weight: 700; }
+
+.auth-form {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+  color-scheme: dark;
+}
+.auth-form label { display: grid; gap: 8px; color: var(--text); font-weight: 700; }
+.auth-form input {
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid #806b6a;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  caret-color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  font-weight: 400;
+}
+.auth-form input::placeholder { color: var(--muted); opacity: 1; }
+.auth-form input:is(:autofill, :-webkit-autofill) {
+  -webkit-text-fill-color: var(--text);
+  box-shadow: 0 0 0 1000px var(--bg) inset;
+}
+.auth-form :is(input, button):focus-visible {
+  outline: 2px solid var(--yellow);
+  outline-offset: 3px;
+}
+.auth-form .public-actions { margin: 6px 0 0; }
+.auth-error { color: var(--pink); font-weight: 700; }
 .manage-editors { margin-left: auto; }
 .editor-account-list { margin-top: 24px; }
 .editor-account-list h3 { margin: 0 0 10px; }

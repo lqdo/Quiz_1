@@ -254,8 +254,9 @@ async function revealLiveQuestion(){
  if(!liveRoom||!roomPublic||roomPublic.status!=='question')return;
  const idx=roomPublic.idx;if(revealingIdx===idx)return;revealingIdx=idx;
  try{
-  const q=liveRoom.quiz.questions[idx],ref=firebaseDb.collection('rooms').doc(liveRoom.code),rows=Object.entries(roomPlayers),batch=firebaseDb.batch(),scores={};
-  for(const [uid,p] of rows){const a=roomAnswers[uid]?.[idx];let score=Number(p.score)||0;if(a&&Number(a.option)===q.correct)score+=1000;scores[uid]=score;if(score!==(Number(p.score)||0))batch.update(ref.collection('players').doc(uid),{score})}
+  const q=liveRoom.quiz.questions[idx],ref=firebaseDb.collection('rooms').doc(liveRoom.code),rows=Object.entries(roomPlayers),batch=firebaseDb.batch(),scores={},answerSnap=await ref.collection('answers').get(),answers={};
+  answerSnap.forEach(d=>answers[d.id]=(d.data()||{}).byQuestion||{});roomAnswers=answers;
+  for(const [uid,p] of rows){const a=answers[uid]?.[idx];let score=Number(p.score)||0;if(a&&Number(a.option)===q.correct)score+=1000;scores[uid]=score;if(score!==(Number(p.score)||0))batch.update(ref.collection('players').doc(uid),{score})}
   const leaderboard=rows.map(([uid,p])=>({uid,nickname:p.nickname||'Игрок',score:scores[uid]??(Number(p.score)||0)})).sort((a,b)=>b.score-a.score).map(({nickname,score})=>({nickname,score}));
   batch.update(ref,{public:{...roomPublic,status:'reveal',correctIndex:q.correct,scoredIndex:idx,leaderboard}});
   await batch.commit()

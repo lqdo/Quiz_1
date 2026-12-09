@@ -44,7 +44,7 @@ async function openSharedQuiz(){const token=new URLSearchParams(location.hash.sl
 addDataTools();render();openSharedQuiz();
 
 // Realtime host/player rooms. Firebase credentials are entered once in Settings.
-var firebaseApp=null,firebaseAuth=null,firebaseDb=null,currentUser=null,liveRoom=null,roomPublic=null,roomPlayers={},roomAnswers={},roomRefs=[],liveClock=null,autoRevealed='',revealingIdx=null;
+var firebaseApp=null,firebaseAuth=null,firebaseDb=null,firebaseStore=null,currentUser=null,liveRoom=null,roomPublic=null,roomPlayers={},roomAnswers={},roomRefs=[],liveClock=null,autoRevealed='',revealingIdx=null;
 function render(){const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor')root.innerHTML=editorHtml();if(view==='play')root.innerHTML=playHtml();if(view==='library')root.innerHTML=libraryHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host')root.innerHTML=hostHtml();if(view==='player')root.innerHTML=playerHtml();if(view==='settings')root.innerHTML=settingsHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock()}
 function setView(v){view=v;document.getElementById('crumb-current').textContent=({home:'Мои викторины',editor:'Редактор викторины',play:'Одиночная игра',library:'Шаблоны',join:'Подключиться к игре',host:'Экран ведущего',player:'Игра на телефоне',settings:'Настройки подключения'})[v]||'Мои викторины';render()}
 function quizCard(q,i){return `<article class="quiz-card"><div class="quiz-cover ${colors[i%colors.length]}" data-action="play" data-id="${q.id}"><span class="cover-icon">${esc(q.icon||icons[i%icons.length])}</span><span class="cover-tag">${esc(q.category||'Моя викторина')}</span></div><div class="quiz-card-body"><h3 class="quiz-title" title="${esc(q.title)}">${esc(q.title)}</h3><div class="quiz-meta"><span>${q.questions.length} вопросов</span><span>Создано ${new Date(q.created||Date.now()).toLocaleDateString('ru-RU')}</span></div><div class="card-bottom"><span class="card-status">● Готова к игре</span><div class="card-actions"><button class="mini-action" data-action="edit" data-id="${q.id}">Изменить</button><button class="mini-action" data-action="play" data-id="${q.id}">Играть отдельно</button><button class="mini-action" data-action="host-game" data-id="${q.id}">Запустить зал</button></div></div></div></article>`}
@@ -67,7 +67,7 @@ async function joinLiveRoom(){try{const code=(document.getElementById('room-code
 function watchPlayerRoom(){detachListenersOnly();const base=firebaseDb.ref('rooms/'+liveRoom.code);watchRef(base.child('public'),s=>{roomPublic=s.val();if(!roomPublic||roomPublic.status==='finished'){render();return}render()});watchRef(base.child('players'),s=>{roomPlayers=s.val()||{};render()});watchRef(base.child('answers/'+liveRoom.uid),s=>{roomAnswers=s.val()||{};render()})}
 function playerHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаемся…</div>`;const ans=roomAnswers?.[roomPublic.idx],status=roomPublic.status;let body='';if(status==='lobby')body=`<div class="waiting-mark">✓</div><h2>Вы в игре, ${esc(liveRoom.nickname)}!</h2><p>Ведущий скоро запустит викторину. Смотрите на большой экран.</p><div class="waiting-dots">Ожидаем начало<span>•••</span></div>`;else if(status==='question')body=`<div class="phone-counter">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}<span id="player-timer">— сек.</span></div><h2 class="phone-question">${esc(roomPublic.question||'')}</h2>${ans?`<div class="phone-wait">Ответ принят ✓<small>Ждём остальные ответы и ведущего…</small></div>`:`<div class="phone-answers">${(roomPublic.options||[]).map((x,i)=>`<button class="phone-answer" data-action="live-answer" data-option="${i}">${esc(x)}</button>`).join('')}</div>`}`;else if(status==='reveal'){const mine=roomAnswers?.[roomPublic.idx],correct=mine&&Number(mine.option)===Number(roomPublic.correctIndex);body=`<div class="projector-kicker">${correct?'ВЕРНО! +1000':'ВОПРОС ЗАВЕРШЁН'}</div><h2>${esc(roomPublic.question||'')}</h2><div class="phone-answer-reveal">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}">${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><h3>Таблица лидеров</h3>${leaderboardHtml()}<p class="tip">Следующий вопрос появится после команды ведущего.</p>`}else body=`<div class="result-emoji">🏁</div><h2>Игра окончена</h2><p>${esc(liveRoom.nickname)}, ваш счёт: <b>${roomPlayers[liveRoom.uid]?.score||0}</b></p>${leaderboardHtml()}`;return `<div class="phone-game"><div class="phone-brand">КВИЗАРИУМ <span>№ ${liveRoom.code}</span></div><div class="panel phone-panel">${body}</div><button class="button ghost" data-action="leave-live">Выйти из игры</button></div>`}
 function joinHtml(){return `<div class="join-wrap"><div class="eyebrow">ИГРА В ЗАЛЕ</div><h1 class="page-title">Подключиться к викторине</h1><p class="subhead">Отсканируйте QR-код на экране или введите код игры. Придумайте никнейм — под ним вы появитесь в таблице лидеров.</p><div class="panel join-panel"><div class="field"><label>Код игры</label><input id="room-code" inputmode="numeric" placeholder="Например, 482193" maxlength="6" value="${new URLSearchParams(location.hash.slice(1)).get('room')||''}"></div><div class="field"><label>Ваш никнейм</label><input id="player-name" maxlength="20" placeholder="Например, Киноман"></div><button class="button primary" style="width:100%" data-action="join-live">Войти в игру →</button><p class="tip" style="margin-top:13px">Никнейм виден ведущему и другим участникам.</p></div></div>`}
-function saveFirebaseConfig(){try{const cfg=JSON.parse(document.getElementById('firebase-config').value);if(!cfg.apiKey||!cfg.projectId||!cfg.databaseURL)throw new Error('В конфигурации должны быть apiKey, projectId и databaseURL.');localStorage.setItem('kviz_firebase_config',JSON.stringify(cfg));firebaseApp=null;firebaseAuth=null;firebaseDb=null;currentUser=null;toast('Настройки сохранены. Подключение будет при запуске игры.')}catch(e){liveError(e)}}
+function saveFirebaseConfig(){try{const cfg=JSON.parse(document.getElementById('firebase-config').value);if(!cfg.apiKey||!cfg.projectId||!cfg.databaseURL)throw new Error('В конфигурации должны быть apiKey, projectId и databaseURL.');localStorage.setItem('kviz_firebase_config',JSON.stringify(cfg));firebaseApp=null;firebaseAuth=null;firebaseDb=null;firebaseStore=null;currentUser=null;toast('Настройки сохранены. Подключение будет при запуске игры.')}catch(e){liveError(e)}}
 function openRoomFromHash(){const params=new URLSearchParams(location.hash.slice(1));const code=params.get('room'),hostCode=params.get('host');if(code){setView('join');return}if(hostCode){const quiz=JSON.parse(localStorage.getItem('kviz_host_'+hostCode)||'null');if(quiz){ensureFirebase().then(user=>firebaseDb.ref('rooms/'+hostCode+'/hostUid').once('value').then(s=>{if(s.val()!==user.uid)throw new Error('Эта комната создана в другом браузере.');liveRoom={code:hostCode,role:'host',uid:user.uid,quiz};watchHostRoom();setView('host')})).catch(liveError)}}}
 document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='open-settings'){setView('settings')}if(a==='save-firebase')saveFirebaseConfig();if(a==='show-firebase-help')openModal(`<h2>Как подключить Firebase</h2><p>1. Создайте проект Firebase и добавьте веб-приложение. 2. Включите Anonymous в Authentication. 3. Создайте Realtime Database. 4. Скопируйте объект config и вставьте в поле настроек сайта. 5. Вставьте правила из README в раздел Rules.</p><div class="modal-actions"><button class="button primary" data-action="close-modal">Понятно</button></div>`);if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await startLiveQuestion(0);if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer'){if(!roomPublic||roomPublic.status!=='question')return;const path=firebaseDb.ref('rooms/'+liveRoom.code+'/answers/'+liveRoom.uid+'/'+roomPublic.idx);await path.set({option:Number(el.dataset.option),at:Date.now()})}if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
 document.querySelector('.nav')?.insertAdjacentHTML('beforeend','<button class="nav-item" data-action="open-settings"><span class="nav-icon">⚙</span>Онлайн-игра: настройки</button>');
@@ -76,7 +76,7 @@ async function joinLiveRoom(){try{const code=(document.getElementById('room-code
 function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question')return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((roomPublic.deadline-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left+' сек.'};tick();liveClock=setInterval(tick,500)}
 document.addEventListener('click',e=>{const el=e.target.closest('[data-action="fullscreen"]');if(el){const target=document.querySelector('.live-projector');if(target?.requestFullscreen)target.requestFullscreen().catch(()=>toast('Не удалось включить полный экран'))}});
 function settingsHtml(){const raw=localStorage.getItem('kviz_firebase_config')||JSON.stringify(window.KVIZ_FIREBASE_CONFIG||{},null,2);return `<button class="back-link" data-action="home">← Мои викторины</button><div class="eyebrow">НАСТРОЙКА ОДИН РАЗ</div><h1 class="page-title">Подключение онлайн-игр</h1><p class="subhead" style="margin-bottom:20px">Для всех телефонов внесите config в файл firebase-config.js перед публикацией. Это поле сохраняет config только в текущем браузере.</p><div class="panel" style="max-width:760px"><div class="field"><label>Firebase Web App config (JSON)</label><textarea id="firebase-config" style="min-height:180px" placeholder='{"apiKey":"…","authDomain":"…","databaseURL":"https://…-default-rtdb…","projectId":"…","appId":"…"}'>${esc(raw)}</textarea></div><div class="editor-tools"><button class="button primary" data-action="save-firebase">Сохранить в этом браузере</button><button class="button ghost" data-action="show-firebase-help">Где взять настройки?</button></div><p class="tip" style="margin-top:14px">Публичный Firebase web config не является паролем. Защиту данных обеспечивают правила Realtime Database из README.</p></div>`}
-async function ensureFirebase(){const cfg=JSON.parse(localStorage.getItem('kviz_firebase_config')||'null')||window.KVIZ_FIREBASE_CONFIG;if(!cfg||!cfg.apiKey||cfg.apiKey.startsWith('PASTE_'))throw new Error('Внесите Firebase Web App config в firebase-config.js.');if(!window.firebase)throw new Error('Не загрузились библиотеки Firebase. Проверьте интернет-подключение.');if(firebaseApp&&firebaseApp.options.projectId!==cfg.projectId){await firebaseApp.delete();firebaseApp=null;firebaseAuth=null;firebaseDb=null;currentUser=null}if(!firebaseApp){firebaseApp=firebase.apps.length?firebase.app():firebase.initializeApp(cfg);firebaseAuth=firebase.auth();firebaseDb=firebase.database()}if(!currentUser){const cred=await firebaseAuth.signInAnonymously();currentUser=cred.user}return currentUser}
+async function ensureFirebase(){const cfg=JSON.parse(localStorage.getItem('kviz_firebase_config')||'null')||window.KVIZ_FIREBASE_CONFIG;if(!cfg||!cfg.apiKey||cfg.apiKey.startsWith('PASTE_'))throw new Error('Внесите Firebase Web App config в firebase-config.js.');if(!window.firebase)throw new Error('Не загрузились библиотеки Firebase. Проверьте интернет-подключение.');if(firebaseApp&&firebaseApp.options.projectId!==cfg.projectId){await firebaseApp.delete();firebaseApp=null;firebaseAuth=null;firebaseDb=null;firebaseStore=null;currentUser=null}if(!firebaseApp){firebaseApp=firebase.apps.length?firebase.app():firebase.initializeApp(cfg);firebaseAuth=firebase.auth();firebaseDb=firebase.database()}if(!currentUser){const cred=await firebaseAuth.signInAnonymously();currentUser=cred.user}return currentUser}
 
 var questionHtmlBeforePhoto=questionHtml;
 questionHtml=function(q,i){
@@ -132,3 +132,169 @@ render=function(){
 function liveQuestionData(i){const q=liveRoom.quiz.questions[i];return {status:'question',idx:i,total:liveRoom.quiz.questions.length,title:liveRoom.quiz.title,question:q.text,options:q.options,image:q.image||'',seconds:q.seconds||20,deadline:Date.now()+(q.seconds||20)*1000,correctIndex:null}}
 var saveQuizBeforePhoto=saveQuiz;
 saveQuiz=function(){if(document.querySelector('[data-image-file][data-processing="1"]')){toast('Подождите, фото ещё обрабатывается');return}saveQuizBeforePhoto()};
+
+
+/* Firestore migration: compat adapter keeps the existing room UI while storing
+   the room, players, and answers as separate Firestore documents. */
+function firestoreRoomRef(path){
+ const parts=String(path||'').split('/').filter(Boolean);
+ const db=firebaseDb,subs=new Map();
+ function roomDoc(){return db.collection('rooms').doc(parts[1])}
+ function playerCol(){return roomDoc().collection('players')}
+ function answerCol(){return roomDoc().collection('answers')}
+ function valFrom(doc){
+  if(parts[2]==='players'&&parts.length===3){const out={};doc.forEach(d=>out[d.id]=d.data()||{});return out}
+  if(parts[2]==='answers'&&parts.length===3){const out={};doc.forEach(d=>out[d.id]=(d.data()||{}).byQuestion||{});return out}
+  let val=doc.data?doc.data()||{}:null;
+  if(parts.length===2)return val;
+  if(parts[2]==='players'){
+   val=parts.length<=4?val:(val?.[parts[4]]);
+   return val??null
+  }
+  if(parts[2]==='answers'){
+   val=parts.length<=4?(val?.byQuestion||{}):(val?.byQuestion||{})[parts[4]];
+   return val??null
+  }
+  return val?.[parts[2]]??null
+ }
+ function snap(value){return {val:()=>value,exists:()=>value!==null&&value!==undefined}}
+ function get(){
+  if(parts.length===2)return roomDoc().get().then(s=>snap(valFrom(s)));
+  if(parts[2]==='players'&&parts.length===3)return playerCol().get().then(s=>snap(valFrom(s)));
+  if(parts[2]==='answers'&&parts.length===3)return answerCol().get().then(s=>snap(valFrom(s)));
+  if(parts[2]==='players'&&parts.length>=4)return playerCol().doc(parts[3]).get().then(s=>snap(valFrom(s)));
+  if(parts[2]==='answers'&&parts.length>=4)return answerCol().doc(parts[3]).get().then(s=>snap(valFrom(s)));
+  return roomDoc().get().then(s=>snap(valFrom(s)))
+ }
+ function patchNested(ref,field,value){
+  return db.runTransaction(async tx=>{
+   const s=await tx.get(ref),data=s.exists?s.data()||{}:{};
+   const next=JSON.parse(JSON.stringify(data));
+   let at=next;
+   for(let i=0;i<field.length-1;i++)at=at[field[i]]||(at[field[i]]={});
+   at[field[field.length-1]]=value;tx.set(ref,next,{merge:false})
+  })
+ }
+ return {
+  child(p){return firestoreRoomRef(parts.concat(String(p).split('/').filter(Boolean)).join('/'))},
+  once(event){if(event!=='value')return Promise.reject(new Error('Unsupported Firestore event'));return get()},
+  on(event,fn,err){
+   if(event!=='value')return;
+   let source,coll=false;
+   if(parts.length===2)source=roomDoc();
+   else if(parts[2]==='players'&&parts.length===3){source=playerCol();coll=true}
+   else if(parts[2]==='answers'&&parts.length===3){source=answerCol();coll=true}
+   else if(parts[2]==='players'&&parts.length>=4)source=playerCol().doc(parts[3]);
+   else if(parts[2]==='answers'&&parts.length>=4)source=answerCol().doc(parts[3]);
+   else source=roomDoc();
+   const unsub=source.onSnapshot(s=>fn(snap(coll?valFrom(s):valFrom(s))),e=>err&&err(e));
+   subs.set(fn,unsub)
+  },
+  off(event,fn){const u=subs.get(fn);if(u){u();subs.delete(fn)}},
+  set(value){
+   if(parts.length===2)return roomDoc().set(value);
+   if(parts[2]==='players'&&parts.length===4)return playerCol().doc(parts[3]).set(value);
+   if(parts[2]==='answers'&&parts.length===4)return answerCol().doc(parts[3]).set({byQuestion:value},{merge:true});
+   if(parts[2]==='answers'&&parts.length===5)return patchNested(answerCol().doc(parts[3]),['byQuestion',parts[4]],value);
+   if(parts[2]==='players'&&parts.length===5)return db.runTransaction(async tx=>{const ref=playerCol().doc(parts[3]),s=await tx.get(ref),data=s.exists?s.data()||{}:{};data[parts[4]]=value;tx.set(ref,data)});
+   if(parts[2]==='public')return roomDoc().set({public:value},{merge:true});
+   if(parts[2]==='hostUid')return roomDoc().set({hostUid:value},{merge:true});
+   return Promise.reject(new Error('Unsupported Firestore write path: '+parts.join('/')))
+  },
+  update(value){
+   if(parts.length===2)return roomDoc().set(value,{merge:true});
+   if(parts[2]==='public')return db.runTransaction(async tx=>{const ref=roomDoc(),s=await tx.get(ref),old=s.exists?(s.data()?.public||{}):{};tx.set(ref,{public:{...old,...value}},{merge:true})});
+   if(parts[2]==='players'&&parts.length===4)return playerCol().doc(parts[3]).set(value,{merge:true});
+   return Promise.reject(new Error('Unsupported Firestore update path: '+parts.join('/')))
+  }
+ }
+}
+async function ensureFirebase(){
+ const cfg=JSON.parse(localStorage.getItem('kviz_firebase_config')||'null')||window.KVIZ_FIREBASE_CONFIG;
+ if(!cfg||!cfg.apiKey||cfg.apiKey.startsWith('PASTE_')||!cfg.projectId)throw new Error('Внесите Firebase Web App config в firebase-config.js.');
+ if(!window.firebase)throw new Error('Не загрузились библиотеки Firebase. Проверьте интернет-подключение.');
+ if(firebaseApp&&firebaseApp.options.projectId!==cfg.projectId){await firebaseApp.delete();firebaseApp=null;firebaseAuth=null;firebaseDb=null;currentUser=null}
+ if(!firebaseApp){firebaseApp=firebase.apps.length?firebase.app():firebase.initializeApp(cfg);firebaseAuth=firebase.auth();firebaseStore=firebase.firestore();firebaseDb={ref:firestoreRoomRef,collection:firebaseStore.collection.bind(firebaseStore),batch:firebaseStore.batch.bind(firebaseStore),runTransaction:firebaseStore.runTransaction.bind(firebaseStore)}}
+ if(!currentUser){const cred=await firebaseAuth.signInAnonymously();currentUser=cred.user}
+ return currentUser
+}
+function liveError(e){console.error(e);let m=e?.message||String(e);if(e?.code==='permission-denied'||e?.code==='PERMISSION_DENIED')m='Firestore запретил доступ. Проверьте правила Firestore в README.';else if(e?.code?.includes('auth'))m='Не удалось войти анонимно. Включите Anonymous в Firebase Authentication.';toast(m)}
+function roomNicknameKey(name){return encodeURIComponent(name.trim().toLocaleLowerCase().normalize('NFC'))}
+async function createLiveRoom(id){
+ try{
+  const user=await ensureFirebase(),quiz=quizzes.find(q=>q.id===id);if(!quiz)throw new Error('Викторина не найдена.');
+  let code,ref;
+  for(let i=0;i<8;i++){code=String(Math.floor(100000+Math.random()*900000));ref=firebaseDb.collection('rooms').doc(code);if(!(await ref.get()).exists)break;code=null}
+  if(!code)throw new Error('Не удалось подобрать свободный код. Попробуйте ещё раз.');
+  const hostQuiz=structuredClone(quiz);if(hostQuiz.shuffle)hostQuiz.questions.sort(()=>Math.random()-.5);
+  await ref.create({hostUid:user.uid,public:{title:quiz.title,status:'lobby',idx:-1,total:quiz.questions.length,updatedAt:Date.now(),leaderboard:[]}});
+  localStorage.setItem('kviz_host_'+code,JSON.stringify(hostQuiz));liveRoom={code,role:'host',uid:user.uid,quiz:hostQuiz};roomPublic={title:quiz.title,status:'lobby',idx:-1,total:quiz.questions.length,leaderboard:[]};roomPlayers={};roomAnswers={};location.hash='host='+code;watchHostRoom();setView('host')
+ }catch(e){liveError(e)}
+}
+function watchHostRoom(){
+ if(!liveRoom)return;detachListenersOnly();const code=liveRoom.code,base=firebaseDb.ref('rooms/'+code);
+ watchRef(base.child('public'),s=>{roomPublic=s.val();render()});
+ watchRef(base.child('players'),s=>{roomPlayers=s.val()||{};render()});
+ watchRef(base.child('answers'),s=>{roomAnswers=s.val()||{}})
+}
+function watchPlayerRoom(){
+ detachListenersOnly();const base=firebaseDb.ref('rooms/'+liveRoom.code);
+ watchRef(base.child('public'),s=>{roomPublic=s.val();render()});
+ watchRef(base.child('answers/'+liveRoom.uid),s=>{roomAnswers=s.val()||{}});
+ watchRef(base.child('players/'+liveRoom.uid),s=>{const p=s.val()||{};roomPlayers={[liveRoom.uid]:p};render()})
+}
+function liveQuestionData(i){
+ const q=liveRoom.quiz.questions[i];
+ return {status:'question',idx:i,questionKey:String(i),total:liveRoom.quiz.questions.length,title:liveRoom.quiz.title,question:q.text,options:q.options,image:q.image||'',seconds:q.seconds||20,deadline:Date.now()+(q.seconds||20)*1000,correctIndex:null}
+}
+async function startLiveQuestion(i){
+ await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update(liveQuestionData(i));roomAnswers={};autoRevealed='';revealingIdx=null
+}
+async function revealLiveQuestion(){
+ if(!liveRoom||!roomPublic||roomPublic.status!=='question')return;
+ const idx=roomPublic.idx;if(revealingIdx===idx)return;revealingIdx=idx;
+ try{
+  const q=liveRoom.quiz.questions[idx],ref=firebaseDb.collection('rooms').doc(liveRoom.code),rows=Object.entries(roomPlayers),batch=firebaseDb.batch(),scores={};
+  for(const [uid,p] of rows){const a=roomAnswers[uid]?.[idx];let score=Number(p.score)||0;if(a&&Number(a.option)===q.correct)score+=1000;scores[uid]=score;if(score!==(Number(p.score)||0))batch.update(ref.collection('players').doc(uid),{score})}
+  const leaderboard=rows.map(([uid,p])=>({uid,nickname:p.nickname||'Игрок',score:scores[uid]??(Number(p.score)||0)})).sort((a,b)=>b.score-a.score).map(({nickname,score})=>({nickname,score}));
+  batch.update(ref,{public:{...roomPublic,status:'reveal',correctIndex:q.correct,scoredIndex:idx,leaderboard}});
+  await batch.commit()
+ }catch(e){revealingIdx=null;liveError(e)}
+}
+async function hostNext(){
+ if(roomPublic.idx+1>=liveRoom.quiz.questions.length){await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});return}
+ await startLiveQuestion(roomPublic.idx+1)
+}
+async function joinLiveRoom(){
+ try{
+  const code=(document.getElementById('room-code')?.value||'').replace(/\D/g,'').slice(0,6);let nickname=(document.getElementById('player-name')?.value||'').trim();
+  if(code.length!==6)throw new Error('Введите шестизначный код игры.');if(nickname.length<2||nickname.length>20)throw new Error('Никнейм должен содержать от 2 до 20 символов.');
+  const user=await ensureFirebase(),room=firebaseDb.collection('rooms').doc(code),roomSnap=await room.get(),pub=roomSnap.data()?.public;
+  if(!pub||pub.status==='finished')throw new Error('Игра не найдена или уже завершена.');
+  const player=room.collection('players').doc(user.uid),nickRef=room.collection('nicknames').doc(roomNicknameKey(nickname));
+  await firebaseDb.runTransaction(async tx=>{
+   const [ps,ns]=await Promise.all([tx.get(player),tx.get(nickRef)]);
+   if(ps.exists){const existing=ps.data();nickname=existing.nickname;return}
+   if(ns.exists&&ns.data().uid!==user.uid)throw new Error('Такой никнейм уже занят. Придумайте другой.');
+   tx.set(player,{nickname,nicknameKey:roomNicknameKey(nickname),score:0});
+   tx.set(nickRef,{uid:user.uid,nickname})
+  });
+  liveRoom={code,role:'player',uid:user.uid,nickname};roomPublic=pub;roomPlayers={[user.uid]:{nickname,score:0}};roomAnswers={};watchPlayerRoom();setView('player')
+ }catch(e){liveError(e)}
+}
+function leaderboardHtml(){
+ const list=(liveRoom?.role==='player'?(roomPublic?.leaderboard||[]):Object.values(roomPlayers)).slice().sort((a,b)=>(b.score||0)-(a.score||0));
+ return '<div class="leaderboard">'+(list.length?list.map((p,i)=>'<div class="leader-row"><span class="leader-rank">'+(i+1)+'</span><b>'+esc(p.nickname||'Игрок')+'</b><strong>'+Number(p.score||0)+'</strong></div>').join(''):'<p class="tip">Пока нет игроков</p>')+'</div>'
+}
+function saveFirebaseConfig(){
+ try{const cfg=JSON.parse(document.getElementById('firebase-config').value);if(!cfg.apiKey||!cfg.projectId)throw new Error('В конфигурации должны быть apiKey и projectId.');localStorage.setItem('kviz_firebase_config',JSON.stringify(cfg));firebaseApp=null;firebaseAuth=null;firebaseDb=null;currentUser=null;toast('Настройки сохранены. Подключение будет при запуске игры.')}catch(e){liveError(e)}
+}
+function settingsHtml(){
+ const raw=localStorage.getItem('kviz_firebase_config')||JSON.stringify(window.KVIZ_FIREBASE_CONFIG||{},null,2);
+ return '<button class="back-link" data-action="home">← Мои викторины</button><div class="eyebrow">НАСТРОЙКА ОДИН РАЗ</div><h1 class="page-title">Подключение онлайн-игр</h1><p class="subhead" style="margin-bottom:20px">Онлайн-игры используют Firestore. Веб-конфигурация уже включена в файл сайта.</p><div class="panel" style="max-width:760px"><div class="field"><label>Firebase Web App config (JSON)</label><textarea id="firebase-config" style="min-height:180px" placeholder=\'{"apiKey":"…","authDomain":"…","projectId":"…","appId":"…"}\'>'+esc(raw)+'</textarea></div><div class="editor-tools"><button class="button primary" data-action="save-firebase">Сохранить в этом браузере</button><button class="button ghost" data-action="show-firebase-help">Где взять настройки?</button></div><p class="tip" style="margin-top:14px">Доступ к документам ограничивается правилами Firestore; ключи веб-конфигурации публичны.</p></div>'
+}
+function openRoomFromHash(){
+ const params=new URLSearchParams(location.hash.slice(1)),code=params.get('room'),hostCode=params.get('host');
+ if(code){setView('join');return}
+ if(hostCode){const quiz=JSON.parse(localStorage.getItem('kviz_host_'+hostCode)||'null');if(quiz){ensureFirebase().then(user=>firebaseDb.collection('rooms').doc(hostCode).get().then(s=>{if(s.data()?.hostUid!==user.uid)throw new Error('Эта комната создана в другом браузере.');liveRoom={code:hostCode,role:'host',uid:user.uid,quiz};watchHostRoom();setView('host')})).catch(liveError)}}
+}

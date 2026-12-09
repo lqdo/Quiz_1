@@ -1,0 +1,102 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isRootAdmin() {
+      return signedIn() && request.auth.token.email == 'admin@kvizarium-b6b9d.firebaseapp.com';
+    }
+    function isQuizEditor() {
+      return isRootAdmin() ||
+        (signedIn() && exists(/databases/$(database)/documents/quizEditors/$(request.auth.uid)));
+    }
+    function isHost(roomId) {
+      return signedIn() &&
+        get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
+    }
+
+    match /quizEditors/{uid} {
+      allow get: if signedIn() && (request.auth.uid == uid || isRootAdmin());
+      allow list: if isRootAdmin();
+      allow create, update, delete: if isRootAdmin();
+    }
+
+    match /adminQuizzes/{quizId} {
+      allow get, list: if isQuizEditor();
+      allow create, update, delete: if isQuizEditor();
+    }
+
+    match /rooms/{roomId} {
+      allow get: if signedIn();
+      allow list: if false;
+      allow create: if isQuizEditor()
+        && request.resource.data.keys().hasOnly(['hostUid', 'public'])
+        && request.resource.data.hostUid == request.auth.uid
+        && request.resource.data.public.status == 'lobby';
+      allow update: if isHost(roomId)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public'])
+        && request.resource.data.public.status in ['lobby', 'question', 'reveal', 'finished'];
+      allow delete: if false;
+
+      match /players/{uid} {
+        allow get: if signedIn() && (request.auth.uid == uid || isHost(roomId));
+        allow list: if isHost(roomId);
+        allow create: if signedIn()
+          && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['nickname', 'nicknameKey', 'score'])
+          && request.resource.data.nickname is string
+          && request.resource.data.nickname.size() >= 2
+          && request.resource.data.nickname.size() <= 20
+          && request.resource.data.nicknameKey is string
+          && request.resource.data.score == 0
+          && getAfter(/databases/$(database)/documents/rooms/$(roomId)/nicknames/$(request.resource.data.nicknameKey)).data.uid == request.auth.uid;
+        allow update: if isHost(roomId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score'])
+          && request.resource.data.score == resource.data.score + 1000;
+        allow delete: if false;
+      }
+
+      match /nicknames/{nicknameKey} {
+        allow get: if signedIn();
+        allow list: if false;
+        allow create: if signedIn()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.nickname is string
+          && request.resource.data.nickname.size() >= 2
+          && request.resource.data.nickname.size() <= 20
+          && getAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid)).data.nicknameKey == nicknameKey;
+        allow update, delete: if false;
+      }
+
+      match /answers/{uid} {
+        function currentRoom() {
+          return get(/databases/$(database)/documents/rooms/$(roomId)).data.public;
+        }
+        function validCurrentAnswer(data) {
+          return data.keys().hasOnly(['byQuestion'])
+            && currentRoom().status == 'question'
+            && currentRoom().questionKey is string
+            && data.byQuestion.keys().hasAny([currentRoom().questionKey])
+            && data.byQuestion[currentRoom().questionKey].option is int
+            && data.byQuestion[currentRoom().questionKey].option >= 0
+            && data.byQuestion[currentRoom().questionKey].option < currentRoom().options.size()
+            && data.byQuestion[currentRoom().questionKey].at is int;
+        }
+        allow get: if signedIn() && (request.auth.uid == uid || isHost(roomId));
+        allow list: if isHost(roomId);
+        allow create: if signedIn()
+          && request.auth.uid == uid
+          && validCurrentAnswer(request.resource.data)
+          && request.resource.data.byQuestion.keys().hasOnly([currentRoom().questionKey]);
+        allow update: if signedIn()
+          && request.auth.uid == uid
+          && validCurrentAnswer(request.resource.data)
+          && !resource.data.byQuestion.keys().hasAny([currentRoom().questionKey])
+          && request.resource.data.byQuestion.keys().hasAll(resource.data.byQuestion.keys())
+          && request.resource.data.byQuestion.diff(resource.data.byQuestion).affectedKeys().hasOnly([currentRoom().questionKey]);
+        allow delete: if false;
+      }
+    }
+  }
+}

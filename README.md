@@ -27,14 +27,16 @@
 
 ## Подключение Firebase для общей игры
 
-Firebase нужен для передачи состояния игры между компьютером ведущего и телефонами участников. У каждого игрока создаётся временная анонимная учётная запись; регистрацию зрителям проходить не нужно.
+Для опубликованного сайта Firebase уже настроен: проект `kvizarium-b6b9d`, Realtime Database в регионе Бельгия (`europe-west1`), анонимный вход и домен `lqdo.github.io). Файл `firebase-config.js` уже содержит конфигурацию Web App. Правила базы опубликованы и ограничивают доступ путём `rooms`.
 
-1. Создайте проект в Firebase Console и добавьте Web App.
+Если будете подключать другой Firebase-проект, выполните следующие шаги:
+
+1. Создайте Firebase-проект и добавьте Web App.
 2. В Authentication → Sign-in method включите **Anonymous**.
 3. В Authentication → Settings → Authorized domains добавьте домен опубликованного сайта, например `username.github.io`.
-4. Создайте **Realtime Database** в ближайшем регионе. В Firebase Console откройте Realtime Database → Data и скопируйте URL базы.
-5. Скопируйте объект `firebaseConfig` из настроек Web App. Откройте `firebase-config.js` и замените демонстрационные значения на свой config. В нём должен быть `databaseURL`; этот файл загрузится и на телефоны игроков.
-6. В Realtime Database → Rules вставьте правила ниже и нажмите Publish.
+4. Создайте **Realtime Database** в ближайшем регионе и скопируйте URL базы из Firebase Console → Realtime Database → Data.
+5. Скопируйте объект `firebaseConfig` из настроек Web App и внесите его в `firebase-config.js`, включая `databaseURL`.
+6. В Realtime Database → Rules опубликуйте правила ниже.
 
 ```json
 {

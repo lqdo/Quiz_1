@@ -150,6 +150,12 @@
 .admin-settings-button:hover, .admin-settings-button:focus-visible { background: var(--purple2); outline: 2px solid var(--yellow); }
 .profile > div:nth-child(2) { min-width: 0; }
 .profile > div:nth-child(2) b { overflow-wrap: anywhere; }
+.quiz-root-admin .profile { display: grid; grid-template-columns: 26px minmax(0, 1fr) 28px auto; align-items: center; gap: 6px; padding-inline: 0; }
+.quiz-root-admin .profile .avatar { width: 26px; height: 26px; font-size: 12px; }
+.quiz-root-admin .profile > div:nth-child(2) b { white-space: nowrap; overflow-wrap: normal; }
+.quiz-root-admin .profile small { white-space: nowrap; font-size: 9px; }
+.quiz-root-admin .admin-settings-button { width: 28px; height: 28px; font-size: 18px; }
+.quiz-root-admin .profile-exit { margin-left: 0; font-size: 11px; white-space: nowrap; }
 .admin-page { display: grid; gap: 20px; margin-top: 24px; }
 .admin-page .auth-form { max-width: none; }
 .admin-page select { width: 100%; padding: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); color: var(--text); }

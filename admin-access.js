@@ -7,6 +7,7 @@
   const originalStartEdit = window.startEdit;
   const originalSaveQuiz = window.saveQuiz;
   const originalSave = window.save;
+  const originalDeleteQuiz = window.deleteQuiz;
   const originalImportFile = window.importFile;
   const originalCreateLiveRoom = window.createLiveRoom;
   const originalExportAll = window.exportAll;
@@ -196,6 +197,18 @@
   window.saveQuiz = function() {
     if (!isEditor()) { window.toast('Только автор викторин может сохранять изменения.'); return; }
     return originalSaveQuiz();
+  };
+  window.deleteQuiz = async function(id) {
+    if (!isEditor() || !db) { window.toast('Удаление доступно только автору викторин.'); return; }
+    const quizId = String(id).replaceAll('/', '_');
+    try {
+      await db.collection('adminQuizzes').doc(quizId).delete();
+      originalDeleteQuiz(id);
+    } catch (error) {
+      showError(error, 'Не удалось удалить викторину.');
+      const button = document.querySelector('[data-action="confirm-delete-quiz"]');
+      if (button) button.disabled = false;
+    }
   };
   window.importFile = function(file) {
     if (!isEditor()) { window.toast('Импорт доступен только автору викторин.'); return; }

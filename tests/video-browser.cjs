@@ -1,0 +1,189 @@
+// Run with Node.js 22+ and Chrome. No Firebase SDK, network services or npm packages.
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const root = path.resolve(__dirname, '..');
+const port = 8011, debugPort = 9224;
+const chromePath = process.env.CINEMAQUIZ_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+let server, browser, socket, profile;
+async function main() {
+  profile = await fs.mkdtemp(path.join(os.tmpdir(), 'cinemaquiz-video-test-'));
+  server = spawn(process.execPath, [path.join(root, 'tools/dev-server.cjs'), '--test', '--port', String(port)], { windowsHide: true, stdio: 'ignore' });
+  browser = spawn(chromePath, ['--headless=new', '--no-sandbox', '--disable-gpu', '--disable-background-timer-throttling', '--no-first-run', '--remote-debugging-port=' + debugPort, '--user-data-dir=' + profile, 'about:blank'], { windowsHide: true, stdio: 'ignore' });
+  browser.on('error', error => console.error(error.message));
+  let targets;
+  for (let i = 0; i < 100; i++) {
+    try { targets = await (await fetch(`http://127.0.0.1:${debugPort}/json`)).json(); break; } catch { await sleep(100); }
+  }
+  assert.ok(targets?.[0], 'Chrome debugging endpoint is available');
+  socket = new WebSocket(targets[0].webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let sequence = 0;
+  const pending = new Map(), errors = [], network = [];
+  socket.onmessage = event => {
+    const message = JSON.parse(event.data);
+    if (message.id) {
+      const callback = pending.get(message.id); pending.delete(message.id);
+      message.error ? callback.reject(new Error(message.error.message)) : callback.resolve(message.result);
+    }
+    if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
+    if (message.method === 'Network.requestWillBeSent') network.push(message.params.request.url);
+  };
+  const cdp = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++sequence; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async expression => {
+    const result = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description || result.exceptionDetails.text);
+    return result.result.value;
+  };
+  const waitFor = async (expression, label) => {
+    for (let i = 0; i < 150; i++) { if (await evaluate(expression)) return; await sleep(50); }
+    throw new Error('Timeout: ' + label + ' ' + JSON.stringify(await evaluate("({toast:document.getElementById('toast')?.textContent,status:roomPublic?.status,phase:roomPublic?.videoPhase,media:document.querySelector('.video-message')?.textContent,phone:document.getElementById('test-phone')?.contentDocument?.body?.innerText,phoneToast:document.getElementById('test-phone')?.contentDocument?.getElementById('toast')?.textContent})")) + ' Errors: ' + errors.join('\n'));
+  };
+  await cdp('Runtime.enable'); await cdp('Network.enable'); await cdp('Page.enable');
+  await cdp('Page.navigate', { url: `http://127.0.0.1:${port}/` });
+  await cdp('Page.bringToFront');
+  await waitFor("document.querySelector('[data-action=new]')", 'local author catalog');
+  assert.equal(await evaluate("window.KVIZ_FIREBASE_CONFIG.projectId"), 'cinemaquiz-local-test');
+  console.log('PASS isolated local startup and legacy catalog');
+  await evaluate(`(async()=>{
+    const mime = ['video/mp4;codecs=avc1.42001E','video/mp4'].find(type => MediaRecorder.isTypeSupported(type));
+    if (!mime) throw Error('Chrome MP4 encoder not available');
+    const canvas = document.createElement('canvas'); canvas.width=160; canvas.height=90;
+    const context = canvas.getContext('2d'); const stream=canvas.captureStream(10);
+    const recorder=new MediaRecorder(stream,{mimeType:mime}); const chunks=[];
+    recorder.ondataavailable=e=>chunks.push(e.data);
+    const stopped=new Promise(resolve=>recorder.onstop=resolve);
+    let frame=0; const timer=setInterval(()=>{context.fillStyle=++frame%2?'#b63c47':'#e8c477';context.fillRect(0,0,160,90)},70);
+    recorder.start(); await new Promise(resolve=>setTimeout(resolve,2200)); recorder.stop(); await stopped;
+    clearInterval(timer); stream.getTracks().forEach(track=>track.stop());
+    window.testMp4=new File(chunks,'cinemaquiz-test.mp4',{type:'video/mp4'});
+  })()`);
+  await evaluate(`document.querySelector('[data-action=new]').click();
+    document.getElementById('quiz-title').value='Video Engine Test';
+    document.querySelector('[data-q-text]').value='Какой кадр показан?';
+    document.querySelector('[data-option="0-0"]').value='Первый';
+    document.querySelector('[data-option="0-1"]').value='Второй';
+    const selector=document.querySelector('[data-video-type]'); selector.value='video'; selector.dispatchEvent(new Event('change',{bubbles:true}));`);
+  const upload = async kind => {
+    await evaluate(`{const input=document.querySelector('[data-video-kind=${kind}]');const files=new DataTransfer();files.items.add(window.testMp4);input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));}`);
+    await waitFor(`editing.questions[0].video.${kind}?.duration > 1`, 'MP4 ' + kind + ' stored');
+  };
+  await upload('source'); await upload('answer');
+  await evaluate(`document.querySelector('[data-video-setting=start]').value='0.2';document.querySelector('[data-video-setting=end]').value='0.8';document.querySelector('[data-video-setting=volume]').value='35';document.querySelector('[data-video-command=preview]').click();`);
+  await waitFor("document.querySelector('.video-preview video')?.readyState >= 2", 'MP4 preview decoded');
+  assert.equal(await evaluate("document.querySelector('.video-preview video').volume"), 0.35);
+  await evaluate("document.querySelector('.video-preview [data-video-command=play]').click()");
+  await waitFor("document.querySelector('.video-preview video').currentTime >= 0.79 && document.querySelector('.video-preview video').paused", 'preview trim end');
+  await evaluate("document.querySelector('[data-action=save-quiz]').click()");
+  await waitFor("view === 'home' && quizzes.some(q=>q.title==='Video Engine Test')", 'video saved');
+  assert.equal(await evaluate("quizzes.find(q=>q.title==='Video Engine Test').questions[0].video.volume"), 0.35);
+  console.log('PASS MP4 upload, preview, clip boundaries, volume, answer asset and save');
+  // A reload proves IndexedDB is used, rather than an in-memory File/object URL.
+  await cdp('Page.reload');
+  await waitFor("typeof CinemaQuizVideo !== 'undefined' && quizzes.some(q=>q.title==='Video Engine Test')", 'reload catalog');
+  assert.equal(await evaluate("(async()=>{const r=await CinemaQuizVideo.resolveSource(quizzes.find(q=>q.title==='Video Engine Test').questions[0].video.source);const ok=r.url.startsWith('blob:');r.release(r.url);return ok})()"), true);
+  await evaluate("window.videoFixture=structuredClone(quizzes.find(q=>q.title==='Video Engine Test')); window.legacyFixture=sampleQuiz();");
+  for (const mode of ['A', 'B', 'C', 'D']) {
+    await evaluate(`(async()=>{
+      detachRoom(); const quiz=structuredClone(window.videoFixture);quiz.questions[0].video.mode='${mode}';
+      quiz.questions.push(structuredClone(quiz.questions[0]));quiz.questions.push(window.legacyFixture.questions[0]);
+      liveRoom={code:'123456',uid:'local-author',role:'host',quiz}; roomAnswers={};roomPlayers={p:{nickname:'Игрок',score:0}};
+      await CinemaQuizLocalTest.db.collection('rooms').doc('123456').set({hostUid:'local-author',public:{status:'lobby',idx:-1,total:3}});
+      watchHostRoom(); await startLiveQuestion(0);setView('host');
+    })()`);
+    await waitFor("document.querySelector('.video-stage video')?.readyState >= 2", mode + ' host loaded');
+    if (mode === 'A') {
+      await evaluate(`{const frame=document.createElement('iframe');frame.id='test-phone';frame.src='/?player=test-phone#room=123456';frame.hidden=true;document.body.append(frame)}`);
+      await waitFor("document.getElementById('test-phone').contentDocument?.querySelector('#player-name')", 'real phone join form');
+      await evaluate("{const doc=document.getElementById('test-phone').contentDocument;doc.getElementById('player-name').value='Телефон';doc.querySelector('[data-action=join-live]').click()}");
+    }
+    await waitFor("document.getElementById('test-phone').contentDocument?.querySelector('.phone-panel')?.textContent.includes('Смотрите на большой экран')", 'phone watching state');
+    assert.equal(await evaluate("document.getElementById('test-phone').contentDocument.querySelectorAll('video').length"), 0);
+    assert.equal(await evaluate("roomPublic.status"), 'lobby');
+    assert.equal(await evaluate("roomPublic.options.length"), 0);
+    assert.equal(await evaluate("JSON.stringify(roomPublic).includes('provider') || JSON.stringify(roomPublic).includes('blob:')"), false);
+    assert.equal(await evaluate("playerHtml().includes('Смотрите на большой экран') && !playerHtml().includes('<video')"), true);
+    if (mode === 'D') assert.equal(await evaluate("roomPublic.question"), '');
+    await evaluate("CinemaQuizLocalTest.resetMetrics();document.querySelector('[data-video-command=play]').click()");
+    if (mode === 'B') {
+      await waitFor("roomPublic.status === 'question'", 'B concurrent voting');
+      assert.equal(await evaluate("document.querySelector('.video-stage video').paused"), false);
+    }
+    await waitFor("roomPublic.status === 'question' && document.querySelector('.video-stage video').paused", mode + ' completed and voting');
+    await waitFor("document.getElementById('test-phone').contentDocument.querySelectorAll('.phone-answer').length===4", 'phone voting opens');
+    assert.equal(await evaluate('CinemaQuizLocalTest.metrics.writes'), 1, 'only the voting boundary is written, no playback progress writes');
+    assert.equal(await evaluate("roomPublic.options.length"), 4);
+    if (mode === 'C') assert.ok(await evaluate("Math.abs(document.querySelector('.video-stage video').currentTime-0.76)<0.08"));
+    assert.ok(await evaluate("roomPublic.deadline > Date.now()"));
+    // Rerenders from player changes must retain the exact video element.
+    await evaluate("window.retainedVideo=document.querySelector('.video-stage video');render()");
+    assert.equal(await evaluate("window.retainedVideo===document.querySelector('.video-stage video')"), true);
+    await evaluate("(async()=>{await revealLiveQuestion();})()");
+    await waitFor("roomPublic.status==='reveal'", mode + ' reveal');
+    await evaluate("document.querySelector('[data-video-command=answer]').click()");
+    await waitFor("document.querySelector('.video-stage video')?.readyState>=2", mode + ' answer loaded');
+    await evaluate("document.querySelector('[data-video-command=play]').click()");
+    await waitFor("!document.querySelector('.video-stage video').paused", mode + ' answer playing');
+    await evaluate("document.querySelector('[data-video-command=pause]').click();document.querySelector('[data-video-command=layout]').click()");
+    assert.equal(await evaluate("document.querySelector('.live-projector').dataset.videoLayout"), 'split');
+    // Browser fullscreen survives room snapshots.
+    const point = await evaluate("(()=>{const button=document.querySelector('[data-video-command=fullscreen]');button.scrollIntoView();const r=button.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
+    await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
+    await waitFor("!!document.fullscreenElement", mode + ' fullscreen');
+    await evaluate("render()");
+    assert.equal(await evaluate("!!document.fullscreenElement"), true);
+    await evaluate("document.exitFullscreen()");
+    await evaluate("(async()=>{await startLiveQuestion(1)})()");
+    await waitFor("roomPublic.idx===1 && document.querySelector('.video-stage video')?.readyState>=2", 'preloaded next question');
+    await evaluate("(async()=>{await startLiveQuestion(2)})()");
+    await waitFor("roomPublic.idx===2 && roomPublic.status==='question'", 'legacy question after video');
+    assert.equal(await evaluate("!!document.querySelector('.video-stage') || !!roomPublic.videoPhase || !!roomPublic.videoMode"), false);
+    console.log('PASS mode ' + mode + ', phone isolation, answer playback, controls, fullscreen, preload, legacy transition');
+  }
+  // Legacy solo flow and a video solo flow use the existing author screen.
+  await evaluate("detachRoom();playStart(window.legacyFixture.id,window.legacyFixture);answer(0)");
+  assert.equal(await evaluate("answered && score===1"), true);
+  await evaluate("playStart(window.videoFixture.id,window.videoFixture)");
+  await waitFor("document.querySelector('.video-stage video')?.readyState>=2", 'solo video');
+  await evaluate("answer(0)"); assert.equal(await evaluate('answered'), false);
+  await evaluate("{const video=document.querySelector('.video-stage video');window.realPlay=video.play;video.play=()=>Promise.reject(new DOMException('Blocked','NotAllowedError'));document.querySelector('[data-video-command=play]').click()}");
+  await waitFor("document.querySelector('.video-message').textContent.includes('Браузер заблокировал')", 'autoplay rejection feedback');
+  assert.equal(await evaluate('answered'), false);
+  await evaluate("{const video=document.querySelector('.video-stage video');video.play=()=>Promise.reject(new DOMException('Unsupported','NotSupportedError'));document.querySelector('[data-video-command=play]').click()}");
+  await waitFor("document.querySelector('.video-message').textContent.includes('Проверьте кодек')", 'codec rejection feedback');
+  await evaluate("document.querySelector('.video-stage video').play=window.realPlay");
+  await evaluate("document.querySelector('[data-video-command=play]').click()");
+  await waitFor("document.querySelector('.video-stage video').paused && document.querySelector('.video-stage video').currentTime>=0.79", 'solo voting');
+  await evaluate("answer(0)"); assert.equal(await evaluate('answered && score===1'), true);
+  console.log('PASS legacy solo questions and video solo voting gate');
+  assert.equal(await evaluate("(()=>{try{CinemaQuizVideo.validate({type:'video',video:{...window.videoFixture.questions[0].video,start:2,end:1}});return false}catch{return true}})()"), true);
+  assert.equal(await evaluate("CinemaQuizVideo.resolveSource({provider:'local',id:'missing'}).then(()=>false,()=>true)"), true);
+  await evaluate(`(async()=>{
+    const quiz=structuredClone(window.videoFixture);quiz.id='missing-asset';quiz.questions[0].video.source.id='missing';quizzes.push(quiz);
+    CinemaQuizLocalTest.resetMetrics();await createLiveRoom(quiz.id);
+  })()`);
+  assert.equal(await evaluate('CinemaQuizLocalTest.metrics.writes'), 0, 'missing files fail preflight before a room is written');
+  await evaluate(`(async()=>{
+    const quiz=structuredClone(window.videoFixture);quiz.questions[0].video.source.id='missing';
+    liveRoom={code:'654321',uid:'local-author',role:'host',quiz};
+    await CinemaQuizLocalTest.db.collection('rooms').doc('654321').set({hostUid:'local-author',public:{status:'lobby',idx:-1}});
+    watchHostRoom();await startLiveQuestion(0);setView('host');
+  })()`);
+  await waitFor("document.querySelector('.video-message')?.textContent.includes('Видео отсутствует')", 'missing media shown to host');
+  await evaluate("document.querySelector('[data-video-command=skip]').click()");
+  await waitFor("roomPublic.status==='question'", 'voting fallback after media failure');
+  await evaluate("setView('home')");
+  assert.ok(network.every(url => url.startsWith('http://127.0.0.1:') || url.startsWith('blob:') || url.startsWith('data:')));
+  assert.deepEqual(errors, []);
+  const screenshot = await cdp('Page.captureScreenshot', { format: 'png' });
+  await fs.writeFile(path.join(profile, 'video-engine.png'), Buffer.from(screenshot.data, 'base64'));
+  console.log('PASS validation, missing file handling, no external network requests or uncaught browser errors');
+  console.log('Browser evidence: ' + path.join(profile, 'video-engine.png'));
+}
+main().catch(error => { console.error(error); process.exitCode = 1; }).finally(() => { socket?.close(); browser?.kill(); server?.kill(); });

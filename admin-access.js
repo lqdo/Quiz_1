@@ -8,7 +8,6 @@
   const originalSaveQuiz = window.saveQuiz;
   const originalSave = window.save;
   const originalDeleteQuiz = window.deleteQuiz;
-  const originalImportFile = window.importFile;
   const originalCreateLiveRoom = window.createLiveRoom;
   const originalExportAll = window.exportAll;
   const originalExportQuiz = window.exportQuiz;
@@ -18,8 +17,17 @@
   let auth = null;
   let db = null;
   let app = null;
-  let catalogBusy = false;
+  let permissions = null;
+  let accountListener = null;
   let syncBusy = false;
+  const policy = window.CinemaQuizPermissions;
+  const actor = () => ({ uid: auth?.currentUser?.uid, admin: isRoot(), editor: isEditor(), permissions });
+  const canEdit = quiz => policy.canEdit(actor(), quiz);
+  const canCreate = () => policy.canCreate(actor());
+  const canSaveEditing = () => {
+    const existing = quizzes.find(quiz => quiz.id === editing?.id);
+    return existing ? canEdit(existing) : canCreate();
+  };
 
   function usernameEmail(name) {
     return String(name || '').trim().toLowerCase() + '@' + LOGIN_DOMAIN;
@@ -66,7 +74,7 @@
     const profile = document.querySelector('.profile');
     if (profile) {
       profile.innerHTML = isEditor()
-        ? '<div class="avatar">' + (isRoot() ? 'А' : 'Р') + '</div><div><b>' + (isRoot() ? 'Администратор' : safeText(roleName)) + '</b><small>Доступ к викторинам</small></div><button class="text-button profile-exit" onclick="adminLogout()">Выйти</button>'
+        ? '<div class="avatar">' + (isRoot() ? 'А' : 'Р') + '</div><div><b>' + (isRoot() ? 'Администратор' : safeText(roleName)) + '</b><small>Доступ к викторинам</small></div>' + (isRoot() ? '<button class="admin-settings-button" title="Управление авторами" aria-label="Страница администратора" onclick="setView(\'admin\')">⚙</button>' : '') + '<button class="text-button profile-exit" onclick="adminLogout()">Выйти</button>'
         : '<div class="avatar">Ц</div><div><b>Гость кинотеатра</b><small>Подключение к игре</small></div><button class="text-button" onclick="showAdminLogin()">Вход</button>';
     }
     const nav = document.querySelector('.nav');
@@ -81,12 +89,25 @@
       }
     }
   }
-  function accountTools() {
-    window.openModal('<h2>Учётные записи авторов</h2><p>Создавайте отдельный логин для каждого сотрудника, которому можно доверить создание и изменение викторин.</p>' +
+  function permissionFields(data = {}) {
+    const access = policy.scope(data);
+    return '<label>Какие викторины может изменять автор<select name="editScope" onchange="this.closest(\'form\').querySelector(\'.quiz-permission-list\').hidden=this.value!==\'selected\'">' +
+      [['own', 'Только созданные им'], ['all', 'Все викторины'], ['selected', 'Только выбранные администратором']].map(([value, label]) => '<option value="' + value + '" ' + (access === value ? 'selected' : '') + '>' + label + '</option>').join('') + '</select></label>' +
+      '<div class="quiz-permission-list" ' + (access === 'selected' ? '' : 'hidden') + '><p class="tip">В этом режиме создание новых викторин недоступно.</p>' +
+      (quizzes.map(quiz => '<label class="quiz-permission-choice"><input type="checkbox" name="quizIds" value="' + safeText(quiz.id) + '" ' + (Array.isArray(data.quizIds) && data.quizIds.includes(quiz.id) ? 'checked' : '') + '> ' + safeText(quiz.title) + '</label>').join('') || '<p class="tip">Викторин пока нет.</p>') + '</div>';
+  }
+  function formPermissions(form) {
+    const editScope = form.elements.editScope.value;
+    if (!['own', 'all', 'selected'].includes(editScope)) throw new Error('Выберите уровень доступа.');
+    const quizIds = editScope === 'selected' ? [...form.querySelectorAll('[name="quizIds"]:checked')].map(input => input.value) : [];
+    return { editScope, quizIds };
+  }
+  function adminHtml() {
+    return '<button class="back-link" onclick="setView(\'home\')">← Мои викторины</button><div class="eyebrow">УПРАВЛЕНИЕ ДОСТУПОМ</div><h1 class="page-title">Администратор</h1>' +
+      '<p class="subhead">Создавайте учётные записи авторов и выбирайте доступные им викторины.</p><div class="admin-page"><section class="panel"><h2 class="panel-title">Новый автор</h2>' +
       '<form class="auth-form" onsubmit="createQuizEditor(event)"><label>Новый логин<input name="username" required minlength="2" maxlength="24" pattern="[A-Za-z0-9._-]+" autocomplete="off"></label>' +
-      '<label>Временный пароль<input name="password" type="password" required minlength="6" autocomplete="new-password"></label><div class="modal-actions"><button class="button primary" type="submit">Создать доступ</button></div></form>' +
-      '<div id="editor-account-list" class="editor-account-list"><p>Загружаю список…</p></div><div class="modal-actions"><button class="button ghost" data-action="close-modal">Закрыть</button></div>');
-    loadEditorAccounts();
+      '<label>Временный пароль<input name="password" type="password" required minlength="6" autocomplete="new-password"></label>' + permissionFields({ editScope: 'own' }) + '<div class="modal-actions"><button class="button primary" type="submit">Создать доступ</button></div></form></section>' +
+      '<section class="panel"><h2 class="panel-title">Учётные записи авторов</h2><div id="editor-account-list" class="editor-account-list"><p>Загружаю список…</p></div></section></div>';
   }
   async function loadEditorAccounts() {
     const target = document.getElementById('editor-account-list');
@@ -98,7 +119,8 @@
       target.innerHTML = '<h3>Дополнительные авторы</h3>' + snap.docs.map(doc => {
         const data = doc.data();
         return '<div class="editor-account"><span><b>' + safeText(data.username || 'Автор') + '</b><small>' + safeText(data.email || '') + '</small></span>' +
-          '<button class="button danger small" onclick="revokeQuizEditor(\'' + safeText(doc.id) + '\')">Отозвать права</button></div>';
+          '<form class="auth-form author-permissions-form" onsubmit="saveEditorPermissions(event)" data-uid="' + safeText(doc.id) + '">' + permissionFields(data) +
+          '<div class="editor-tools"><button class="button secondary" type="submit">Сохранить права</button><button class="button danger small" type="button" data-revoke-editor="' + safeText(doc.id) + '">Отозвать права</button></div></form></div>';
       }).join('');
     } catch (error) {
       target.innerHTML = '<p class="auth-error">Не удалось загрузить список. Проверьте правила Firestore.</p>';
@@ -111,17 +133,18 @@
     try {
       const col = db.collection('adminQuizzes');
       const snap = await col.get();
-      if (snap.empty && Array.isArray(quizzes) && quizzes.length) {
+      if (snap.empty && isRoot() && Array.isArray(quizzes) && quizzes.length) {
         const batch = db.batch();
         quizzes.forEach(quiz => {
           if (!quiz || !quiz.title) return;
           const id = String(quiz.id || crypto.randomUUID()).replaceAll('/', '_');
           quiz.id = id;
+          quiz.createdBy = auth.currentUser.uid;
           batch.set(col.doc(id), quiz);
         });
         await batch.commit();
       } else {
-        quizzes = snap.docs.map(doc => Object.assign({ id: doc.id }, doc.data()));
+        quizzes = snap.docs.map(doc => ({ ...doc.data(), id: doc.id }));
         cacheCloudQuiz();
       }
       window.render();
@@ -129,21 +152,13 @@
       showError(error, 'Не удалось загрузить каталог викторин.');
     } finally { syncBusy = false; }
   }
-  async function persistCatalog() {
-    if (!isEditor() || !db) return;
-    try {
-      const batch = db.batch();
-      quizzes.forEach(quiz => {
-        if (!quiz || !quiz.id) return;
-        batch.set(db.collection('adminQuizzes').doc(String(quiz.id).replaceAll('/', '_')), quiz);
-      });
-      await batch.commit();
-    } catch (error) {
-      showError(error, 'Не удалось сохранить викторины в облако.');
-    }
-  }
-
   window.setView = function(v) {
+    if (v === 'settings') v = 'home';
+    if (v === 'admin') {
+      if (!isRoot()) { window.toast('Страница доступна только администратору.'); return; }
+      clearInterval(clockId); clearInterval(liveClock);
+      view = 'admin'; window.render(); return;
+    }
     const privileged = ['editor', 'settings', 'library', 'play', 'host'];
     if (privileged.includes(v) && !isEditor()) {
       window.toast('Для этого действия нужен доступ автора викторин.');
@@ -151,10 +166,15 @@
     }
     originalSetView(v);
     if (!isEditor() && v !== 'join' && v !== 'player') document.getElementById('app').innerHTML = publicHtml();
-    if (v === 'home' && isRoot()) addAccountButton();
   };
   window.render = function() {
     if (!booted) return;
+    if (view === 'admin' && isRoot()) {
+      document.getElementById('crumb-current').textContent = 'Администратор';
+      originalRender();
+      document.getElementById('app').innerHTML = adminHtml();
+      loadEditorAccounts(); return;
+    }
     if (!isEditor()) {
       if (['join', 'player'].includes(view)) originalRender();
       else {
@@ -164,42 +184,41 @@
       }
     } else {
       originalRender();
-      if (view === 'home' && isRoot()) addAccountButton();
+      updateQuizControls();
     }
   };
-  function addAccountButton() {
-    const appRoot = document.getElementById('app');
-    if (!appRoot || appRoot.querySelector('.manage-editors')) return;
-    const row = appRoot.querySelector('.welcome-row');
-    if (!row) return;
-    const button = document.createElement('button');
-    button.type = 'button'; button.className = 'button ghost manage-editors';
-    button.textContent = 'Учётные записи авторов';
-    button.onclick = accountTools;
-    row.appendChild(button);
+  function updateQuizControls() {
+    document.querySelectorAll('[data-action="new"]').forEach(button => { button.hidden = !canCreate(); });
+    document.querySelectorAll('[data-action="edit"], [data-action="delete-quiz"]').forEach(button => {
+      button.hidden = !canEdit(quizzes.find(quiz => quiz.id === button.dataset.id));
+    });
   }
   window.startEdit = function(id) {
-    if (!isEditor()) { window.toast('Только автор викторин может их создавать и изменять.'); return; }
+    if (id ? !canEdit(quizzes.find(quiz => quiz.id === id)) : !canCreate()) { window.toast('Нет права изменять эту викторину.'); return; }
     return originalStartEdit(id);
   };
   function cacheCloudQuiz(quiz) {
     try { originalSave(quiz); }
     catch (error) { if (error.name !== 'QuotaExceededError') throw error; }
   }
-  window.save = function(quiz) {
-    if (quiz && isEditor()) {
-      const id = String(quiz.id).replaceAll('/', '_');
-      return db.collection('adminQuizzes').doc(id).set(quiz).then(() => cacheCloudQuiz(quiz));
-    }
-    originalSave(quiz);
-    if (isEditor()) return persistCatalog();
+  window.save = async function(quiz) {
+    if (!quiz) { cacheCloudQuiz(); return; }
+    if (!isEditor() || !db) throw new Error('Нет доступа к сохранению викторин.');
+    const id = String(quiz.id).replaceAll('/', '_'), ref = db.collection('adminQuizzes').doc(id);
+    const stored = await db.runTransaction(async transaction => {
+      const snapshot = await transaction.get(ref);
+      const existing = snapshot.exists ? { ...snapshot.data(), id } : null;
+      const next = policy.prepare({ ...quiz, id }, existing, actor());
+      transaction.set(ref, next); return next;
+    });
+    cacheCloudQuiz(stored);
   };
   window.saveQuiz = function() {
-    if (!isEditor()) { window.toast('Только автор викторин может сохранять изменения.'); return; }
+    if (!isEditor() || !canSaveEditing()) { window.toast('Нет права изменять эту викторину.'); return; }
     return originalSaveQuiz();
   };
   window.deleteQuiz = async function(id) {
-    if (!isEditor() || !db) { window.toast('Удаление доступно только автору викторин.'); return; }
+    if (!db || !canEdit(quizzes.find(quiz => quiz.id === id))) { window.toast('Нет права удалять эту викторину.'); return; }
     const quizId = String(id).replaceAll('/', '_');
     try {
       await db.collection('adminQuizzes').doc(quizId).delete();
@@ -210,9 +229,26 @@
       if (button) button.disabled = false;
     }
   };
-  window.importFile = function(file) {
+  window.importFile = async function(file) {
     if (!isEditor()) { window.toast('Импорт доступен только автору викторин.'); return; }
-    return originalImportFile(file);
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()), items = Array.isArray(parsed) ? parsed : [parsed];
+      if (!items.length || items.some(quiz => !quiz || typeof quiz.title !== 'string' || !Array.isArray(quiz.questions))) throw new Error('Не удалось прочитать файл викторины.');
+      const prepared = items.map(quiz => ({ ...quiz, id: String(quiz.id || crypto.randomUUID()).replaceAll('/', '_') }));
+      if (new Set(prepared.map(quiz => quiz.id)).size !== prepared.length) throw new Error('В файле повторяются идентификаторы викторин.');
+      // Read first and commit together, so a denied item cannot partially import the file.
+      const saved = await db.runTransaction(async transaction => {
+        const snapshots = await Promise.all(prepared.map(quiz => transaction.get(db.collection('adminQuizzes').doc(quiz.id))));
+        const results = prepared.map((quiz, i) => {
+          quiz.questions.forEach(window.CinemaQuizVideo.validate);
+          return policy.prepare(quiz, snapshots[i].exists ? { ...snapshots[i].data(), id: quiz.id } : null, actor());
+        });
+        results.forEach(quiz => transaction.set(db.collection('adminQuizzes').doc(quiz.id), quiz));
+        return results;
+      });
+      saved.forEach(cacheCloudQuiz); window.closeModal(); window.setView('home'); window.toast('Импортировано викторин: ' + saved.length);
+    } catch (error) { showError(error, error.message || 'Не удалось импортировать викторины.'); }
   };
   window.createLiveRoom = function(id) {
     if (!isEditor()) { window.toast('Запустить викторину может администратор или созданный им автор.'); return; }
@@ -249,19 +285,46 @@
     const username = form.username.value.trim().toLowerCase();
     const password = form.password.value;
     if (!/^[a-z0-9._-]{2,24}$/.test(username)) { window.toast('Используйте 2–24 символа: латиницу, цифры, точку, дефис или подчёркивание.'); return; }
+    let access;
+    try { access = formPermissions(form); } catch (error) { window.toast(error.message); return; }
+    const submit = form.querySelector('[type="submit"]');
+    if (submit.disabled) return;
+    submit.disabled = true;
     let secondary;
+    let createdUser;
     try {
       secondary = firebase.initializeApp(app.options, 'quiz-editor-' + Date.now());
       const credential = await secondary.auth().createUserWithEmailAndPassword(usernameEmail(username), password);
+      createdUser = credential.user;
       await db.collection('quizEditors').doc(credential.user.uid).set({
-        username, email: usernameEmail(username), createdAt: Date.now(), createdBy: auth.currentUser.uid
+        username, email: usernameEmail(username), createdAt: Date.now(), createdBy: auth.currentUser.uid, ...access
       });
       form.reset();
+      form.querySelector('.quiz-permission-list').hidden = true;
       window.toast('Доступ автора создан.');
       loadEditorAccounts();
-    } catch (error) { showError(error, 'Не удалось создать доступ автора.'); }
-    finally { if (secondary) await secondary.delete().catch(() => {}); }
+    } catch (error) {
+      if (createdUser) await createdUser.delete().catch(cleanupError => console.error('Не удалось удалить незавершённую учётную запись:', cleanupError));
+      showError(error, 'Не удалось создать доступ автора.');
+    }
+    finally { submit.disabled = false; if (secondary) await secondary.delete().catch(() => {}); }
   };
+  window.saveEditorPermissions = async function(event) {
+    event.preventDefault();
+    if (!isRoot()) return;
+    const form = event.currentTarget, button = form.querySelector('[type="submit"]');
+    if (button.disabled) return;
+    try {
+      const access = formPermissions(form); button.disabled = true;
+      await db.collection('quizEditors').doc(form.dataset.uid).update(access);
+      window.toast('Права автора сохранены.');
+    } catch (error) { showError(error, 'Не удалось сохранить права.'); }
+    finally { button.disabled = false; }
+  };
+  document.addEventListener('click', event => {
+    const button = event.target.closest('[data-revoke-editor]');
+    if (button) window.revokeQuizEditor(button.dataset.revokeEditor);
+  });
   window.revokeQuizEditor = async function(uid) {
     if (!isRoot() || !confirm('Отозвать у этого пользователя право создавать и изменять викторины?')) return;
     try {
@@ -287,6 +350,7 @@
     window.firebaseDb = { ref: window.firestoreRoomRef, collection: db.collection.bind(db), batch: db.batch.bind(db), runTransaction: db.runTransaction.bind(db) };
     auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(console.error);
     auth.onAuthStateChanged(async user => {
+      accountListener?.(); accountListener = null; permissions = null;
       window.currentUser = user;
       if (!user) {
         try { await auth.signInAnonymously(); }
@@ -298,7 +362,7 @@
       else if (!user.isAnonymous) {
         try {
           const editor = await db.collection('quizEditors').doc(user.uid).get();
-          if (editor.exists) { role = 'editor'; roleName = editor.data().username || user.email.split('@')[0]; }
+          if (editor.exists) { role = 'editor'; permissions = editor.data(); roleName = permissions.username || user.email.split('@')[0]; }
         } catch (error) { console.error('Роль автора недоступна:', error); }
       }
       booted = true;
@@ -310,6 +374,20 @@
       else view = 'home';
       window.openSharedQuiz();
       window.render();
+      if (role === 'editor') {
+        accountListener = db.collection('quizEditors').doc(user.uid).onSnapshot(snapshot => {
+          if (auth.currentUser?.uid !== user.uid) return;
+          const next = snapshot.exists ? snapshot.data() : null;
+          if (JSON.stringify(next) === JSON.stringify(permissions)) return;
+          permissions = next; role = next ? 'editor' : 'guest';
+          roleName = next?.username || ''; setBodyRole();
+          if (!next || (view === 'editor' && !canSaveEditing())) window.setView('home');
+          else window.render();
+        }, error => {
+          permissions = null; role = 'guest'; setBodyRole(); window.setView('home');
+          showError(error, 'Не удалось проверить права автора.');
+        });
+      }
     });
   }
   try { initFirebase(); }

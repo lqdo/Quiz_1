@@ -60,12 +60,17 @@
     }
   };
   const uid = new URLSearchParams(location.search).get('player');
-  const user = uid ? { uid, isAnonymous: true } : { uid: 'local-author', email: 'local@cinemaquiz.test', isAnonymous: false };
+  let user = uid ? { uid, isAnonymous: true } : { uid: 'local-author', email: 'local@cinemaquiz.test', isAnonymous: false };
   if (!read('quizEditors/local-author')) write('quizEditors/local-author', { username: 'Локальный автор' });
-  const auth = { currentUser: user, async setPersistence() {}, onAuthStateChanged(fn) { queueMicrotask(() => fn(user)); }, async signInAnonymously() { return { user }; } };
+  const authListeners = new Set();
+  const auth = { currentUser: user, async setPersistence() {}, onAuthStateChanged(fn) { authListeners.add(fn); queueMicrotask(() => fn(user)); return () => authListeners.delete(fn); }, async signInAnonymously() { return { user }; } };
   const app = { options: window.KVIZ_FIREBASE_CONFIG, auth: () => auth, firestore: () => db };
-  const firebase = { apps: [app], app: () => app, initializeApp: () => app, auth: () => auth, firestore: () => db };
+  const firebase = { apps: [app], app: () => app, initializeApp: (options, name) => name ? {
+    auth: () => ({ async createUserWithEmailAndPassword(email) { return { user: { uid: crypto.randomUUID(), email, async delete() {} } }; } }), async delete() {}
+  } : app, auth: () => auth, firestore: () => db };
   firebase.auth.Auth = { Persistence: { LOCAL: 'LOCAL' } };
   window.firebase = firebase;
-  window.CinemaQuizLocalTest = { db, metrics, read, write, resetMetrics() { metrics.reads = metrics.writes = 0; } };
+  window.CinemaQuizLocalTest = { db, metrics, read, write,
+    signIn(next) { user = next; auth.currentUser = next; authListeners.forEach(fn => queueMicrotask(() => fn(next))); },
+    resetMetrics() { metrics.reads = metrics.writes = 0; } };
 })();

@@ -78,6 +78,7 @@
       <div class="two-col"><label class="field">Начало, сек.<input type="number" min="0" step="0.01" data-video-setting="start" value="${esc(v.start ?? 0)}"></label><label class="field">Конец, сек.<input type="number" min="0" step="0.01" data-video-setting="end" value="${esc(v.end ?? 0)}"></label></div>
       <label class="field">Громкость, %<input type="number" min="0" max="100" data-video-setting="volume" value="${esc(Math.round((v.volume ?? 1) * 100))}"></label>
       <label class="field">Режим<select data-video-setting="mode">${Object.entries(modes).map(([key, label]) => `<option value="${key}" ${(v.mode || 'A') === key ? 'selected' : ''}>${key} — ${label}</option>`).join('')}</select></label>
+      <label class="video-autoplay-option"><input type="checkbox" data-video-setting="autoplay" ${v.autoplay === true ? 'checked' : ''}> Автоматически запускать видео при появлении вопроса</label>
       <label class="field">Отображение на киноэкране<select data-video-setting="layout"><option value="full">Видео на весь экран</option><option value="split" ${v.layout === 'split' ? 'selected' : ''}>Видео рядом с вопросом</option></select></label>
       <div class="field"><label>Видео правильного ответа (необязательно)<input type="file" accept=".mp4,video/mp4" data-video-file="${i}" data-video-kind="answer"></label><small>${esc(answer?.name || 'Видеоответ не выбран')}</small></div>
       <div class="editor-tools"><button type="button" class="button secondary" data-video-command="preview" data-index="${i}">Предпросмотр фрагмента</button>${answer ? `<button type="button" class="button ghost" data-video-command="preview-answer" data-index="${i}">Предпросмотр ответа</button><button type="button" class="button ghost" data-video-command="remove-answer" data-index="${i}">Убрать видеоответ</button>` : ''}</div>
@@ -93,7 +94,7 @@
       const old = editing.questions[i]?.video || {};
       const field = name => element.querySelector(`[data-video-setting="${name}"]`);
       result.questions[i].type = 'video';
-      result.questions[i].video = { ...old, start: Number(field('start')?.value ?? 0), end: Number(field('end')?.value ?? 0), volume: Number(field('volume')?.value ?? 100) / 100, mode: field('mode')?.value || 'A', layout: field('layout')?.value || 'full' };
+      result.questions[i].video = { ...old, start: Number(field('start')?.value ?? 0), end: Number(field('end')?.value ?? 0), volume: Number(field('volume')?.value ?? 100) / 100, mode: field('mode')?.value || 'A', layout: field('layout')?.value || 'full', autoplay: field('autoplay')?.checked === true };
     });
     return result;
   };
@@ -168,6 +169,7 @@
       clearTimeout(session.loadTimeout);
       if (config.start >= video.duration || config.end > video.duration + 0.05) { message(session, 'Фрагмент выходит за пределы видео. Исправьте настройки.'); return; }
       video.currentTime = config.start; session.ready = true; message(session, 'Видео готово. Нажмите «Воспроизвести».');
+      maybeAutoplay(session);
     };
     // Local checks never send time updates to Firestore or to any player.
     session.monitor = setInterval(() => {
@@ -186,6 +188,15 @@
     if (restart || session.ended) { session.video.currentTime = session.config.start; session.ended = false; }
     try { await session.video.play(); return true; }
     catch (error) { message(session, error.name === 'NotAllowedError' ? 'Браузер заблокировал запуск. Нажмите «Воспроизвести» ещё раз.' : 'Не удалось воспроизвести MP4. Проверьте кодек файла.'); return false; }
+  }
+  function maybeAutoplay(session) {
+    if (session !== current || !session.ready || session.disposed || session.autoAttempted || session.config.autoplay !== true) return;
+    const context = questionContext();
+    if (!context || context.key !== session.key || (context.host ? roomPublic.status !== 'lobby' : session.voting || answered)) return;
+    session.autoAttempted = true;
+    playSession(session).then(started => {
+      if (started && session.config.mode === 'B') return openVoting(session);
+    }).catch(error => message(session, error.message));
   }
   function questionContext() {
     if (view === 'host' && liveRoom?.role === 'host' && roomPublic && ['lobby', 'question', 'reveal'].includes(roomPublic.status) && roomPublic.idx >= 0) return { question: liveRoom.quiz.questions[roomPublic.idx], index: roomPublic.idx, quiz: liveRoom.quiz, key: liveRoom.code + '/' + roomPublic.idx, host: true };
@@ -299,6 +310,7 @@
       current.key = context.key;
       const session = current;
       session.completed = () => openVoting(session);
+      maybeAutoplay(session);
     }
     target.classList.add('has-video');
     target.dataset.videoLayout = current.layout || context.question.video.layout;

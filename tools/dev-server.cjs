@@ -7,7 +7,7 @@ const testMode = process.argv.includes('--test');
 const portArgument = process.argv.indexOf('--port');
 const port = Number(portArgument >= 0 ? process.argv[portArgument + 1] : process.env.CINEMAQUIZ_PORT || 8000);
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8' };
-const allowed = new Set(['index.html', 'app.js', 'admin-access.js', 'video-engine.js', 'styles.css']);
+const allowed = new Set(['index.html', 'app.js', 'admin-access.js', 'quiz-permissions.js', 'video-engine.js', 'styles.css']);
 if (testMode) allowed.add('tests/local-firebase.js');
 http.createServer(async (request, response) => {
   try {

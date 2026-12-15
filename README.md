@@ -32,116 +32,13 @@
 3. В Authentication → Settings → Authorized domains добавьте домен сайта, например `username.github.io`.
 4. Создайте базу **Cloud Firestore** в режиме Production.
 5. Добавьте SDK `firebase-firestore-compat.js` в страницу и укажите Web App config в `index.html`.
-6. В Firestore → Rules опубликуйте правила из файла `firestore.rules` (также приведены ниже).
+6. В Firestore → Rules опубликуйте правила из файла `firestore.rules`.
 
 ## Правила Firestore
 
 Авторские викторины и запуск комнат разрешены только администратору и учётным записям авторов, которые он создал. Зрители сохраняют доступ к подключению к комнате, собственному никнейму и отправке одного ответа на текущий вопрос. Они не могут просматривать каталог, создавать комнаты или менять викторины.
 
-```javascript
-rules_version = '2';
-service cloud.firestore {
-  match /databases/{database}/documents {
-    function signedIn() {
-      return request.auth != null;
-    }
-    function isRootAdmin() {
-      return signedIn() && request.auth.token.email == 'admin@kvizarium-b6b9d.firebaseapp.com';
-    }
-    function isQuizEditor() {
-      return isRootAdmin() ||
-        (signedIn() && exists(/databases/$(database)/documents/quizEditors/$(request.auth.uid)));
-    }
-    function isHost(roomId) {
-      return signedIn() &&
-        get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
-    }
-
-    match /quizEditors/{uid} {
-      allow get: if signedIn() && (request.auth.uid == uid || isRootAdmin());
-      allow list: if isRootAdmin();
-      allow create, update, delete: if isRootAdmin();
-    }
-
-    match /adminQuizzes/{quizId} {
-      allow get, list: if isQuizEditor();
-      allow create, update, delete: if isQuizEditor();
-    }
-
-    match /rooms/{roomId} {
-      allow get: if signedIn();
-      allow list: if false;
-      allow create: if isQuizEditor()
-        && request.resource.data.keys().hasOnly(['hostUid', 'public'])
-        && request.resource.data.hostUid == request.auth.uid
-        && request.resource.data.public.status == 'lobby';
-      allow update: if isHost(roomId)
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public'])
-        && request.resource.data.public.status in ['lobby', 'question', 'reveal', 'finished'];
-      allow delete: if false;
-
-      match /players/{uid} {
-        allow get: if signedIn() && (request.auth.uid == uid || isHost(roomId));
-        allow list: if isHost(roomId);
-        allow create: if signedIn()
-          && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['nickname', 'nicknameKey', 'score'])
-          && request.resource.data.nickname is string
-          && request.resource.data.nickname.size() >= 2
-          && request.resource.data.nickname.size() <= 20
-          && request.resource.data.nicknameKey is string
-          && request.resource.data.score == 0
-          && getAfter(/databases/$(database)/documents/rooms/$(roomId)/nicknames/$(request.resource.data.nicknameKey)).data.uid == request.auth.uid;
-        allow update: if isHost(roomId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score'])
-          && request.resource.data.score == resource.data.score + 1000;
-        allow delete: if false;
-      }
-
-      match /nicknames/{nicknameKey} {
-        allow get: if signedIn();
-        allow list: if false;
-        allow create: if signedIn()
-          && request.resource.data.uid == request.auth.uid
-          && request.resource.data.nickname is string
-          && request.resource.data.nickname.size() >= 2
-          && request.resource.data.nickname.size() <= 20
-          && getAfter(/databases/$(database)/documents/rooms/$(roomId)/players/$(request.auth.uid)).data.nicknameKey == nicknameKey;
-        allow update, delete: if false;
-      }
-
-      match /answers/{uid} {
-        function currentRoom() {
-          return get(/databases/$(database)/documents/rooms/$(roomId)).data.public;
-        }
-        function validCurrentAnswer(data) {
-          return data.keys().hasOnly(['byQuestion'])
-            && currentRoom().status == 'question'
-            && currentRoom().questionKey is string
-            && data.byQuestion.keys().hasAny([currentRoom().questionKey])
-            && data.byQuestion[currentRoom().questionKey].option is int
-            && data.byQuestion[currentRoom().questionKey].option >= 0
-            && data.byQuestion[currentRoom().questionKey].option < currentRoom().options.size()
-            && data.byQuestion[currentRoom().questionKey].at is int;
-        }
-        allow get: if signedIn() && (request.auth.uid == uid || isHost(roomId));
-        allow list: if isHost(roomId);
-        allow create: if signedIn()
-          && request.auth.uid == uid
-          && validCurrentAnswer(request.resource.data)
-          && request.resource.data.byQuestion.keys().hasOnly([currentRoom().questionKey]);
-        allow update: if signedIn()
-          && request.auth.uid == uid
-          && validCurrentAnswer(request.resource.data)
-          && !resource.data.byQuestion.keys().hasAny([currentRoom().questionKey])
-          && request.resource.data.byQuestion.keys().hasAll(resource.data.byQuestion.keys())
-          && request.resource.data.byQuestion.diff(resource.data.byQuestion).affectedKeys().hasOnly([currentRoom().questionKey]);
-        allow delete: if false;
-      }
-    }
-  }
-}
-```
+Актуальные правила находятся в [`firestore.rules`](firestore.rules). Используйте этот файл целиком при публикации правил.
 
 Не используйте режим тестового доступа. В настройках Authentication включите Anonymous. Существующая Realtime Database не удаляется и не используется новой версией приложения.
 
@@ -157,7 +54,7 @@ service cloud.firestore {
 
 ## Вход администратора и авторов
 
-Главный логин — `admin`; его Firebase Auth email формируется сайтом как `admin@kvizarium-b6b9d.firebaseapp.com`. Пароль задаётся только в Firebase Authentication и не хранится в коде. Чтобы выдать сотруднику права, войдите как `admin`, нажмите **«Учётные записи авторов»** и создайте отдельный логин с временным паролем. Автор сможет редактировать общий каталог и запускать игры. В этом же списке администратор может отозвать права; пользователь останется обычным игроком. Не выдавайте сотрудникам пароль главного администратора.
+Главный логин — `admin`; его Firebase Auth email формируется сайтом как `admin@kvizarium-b6b9d.firebaseapp.com`. Пароль задаётся только в Firebase Authentication и не хранится в коде. Чтобы выдать сотруднику права, войдите как `admin`, откройте шестерёнку рядом с профилем администратора и создайте отдельный логин с временным паролем. Автор сможет редактировать общий каталог и запускать игры. В этом же списке администратор может отозвать права; пользователь останется обычным игроком. Не выдавайте сотрудникам пароль главного администратора.
 
 Самостоятельный шаблон с собственным оформлением; он не копирует бренд или исходный код MyQuiz.
 
@@ -179,6 +76,8 @@ service cloud.firestore {
 Следующее видео предзагружается только на компьютере ведущего. Перед созданием комнаты проверяется наличие всех видео и видеоответов. Если файл пропал после запуска комнаты, сообщение об ошибке и переход к голосованию позволяют продолжить игру. Повторный запуск после ошибки декодирования выполняется через повторное открытие вопроса/предпросмотра и выбор исправленного MP4.
 
 ### Локальные видео
+
+В редакторе видеовопроса можно включить «Автоматически запускать видео при появлении вопроса». По умолчанию опция выключена, прежние викторины запускаются вручную. Автозапуск относится к самому вопросу, без запуска предпросмотра, предзагрузки или видеоответа. Если браузер запрещает воспроизведение со звуком, плеер покажет сообщение и оставит кнопку ручного запуска. При обновлении списка участников видео не запускается повторно.
 
 Файлы сохраняются в IndexedDB текущего браузера и привязаны к адресу сайта. Не очищайте данные сайта перед мероприятием. Сохраняйте исходные MP4 отдельно — данные браузера не заменяют резервную копию. Викторина и экспорт JSON содержат ссылки на файлы, режимы и настройки, без самих MP4. На другом компьютере, в другом браузере или на другом адресе сайта выберите файлы заново. Снятые с вопроса файлы автоматически не удаляются из хранилища, поскольку ими могут пользоваться копии викторины.
 
@@ -202,3 +101,26 @@ node tests/video-load.cjs
 ```
 
 Первый тест запускает собственный изолированный сервер и headless Chrome, создаёт небольшой MP4 и проверяет редактор, режимы A–D, телефонный интерфейс, видеоответ, fullscreen, предзагрузку, ошибки и обычные вопросы. Второй моделирует 166 одновременных участников, повторные/запоздавшие ответы и подсчёт результатов. Зависимости npm не требуются. Тесты не подтверждают пропускную способность настоящего Firebase или готовность сети зала — это проверяется отдельно на тестовом проекте.
+
+### Страница администратора и права авторов
+
+Страница «Администратор» открывается шестерёнкой рядом с профилем администратора внизу слева. Здесь создаются аккаунты, изменяются их права и отзывается доступ. Настройки подключения Firebase убраны из меню — сайт использует конфигурацию в коде.
+
+Для каждого автора доступны три режима изменения и удаления викторин:
+
+- **Только созданные им** — автор создаёт новые викторины и изменяет свои.
+- **Все викторины** — автор может создавать и изменять весь каталог.
+- **Только выбранные администратором** — автор изменяет только отмеченные викторины, создание новых недоступно.
+
+Все авторы по-прежнему могут видеть каталог и запускать игры. Новые аккаунты по умолчанию получают режим «Только созданные им». Существующие аккаунты без настройки сохраняют прежний доступ ко всем викторинам. Викторины без `createdBy` не считаются собственными. Для них используйте режим «Все» или назначение конкретных викторин. Авторство задаётся при создании и не изменяется при редактировании или импорте JSON. Изменение прав приходит в открытый браузер автора без повторного входа.
+
+**Для серверной защиты ограничений нужно опубликовать обновлённый `firestore.rules`. Изменение локального файла не меняет правила рабочей Firebase.** До публикации прежние серверные разрешения сохраняются. Публикация не выполняется тестами или локальным сервером.
+
+Для проверки правил запустите официальный эмулятор Firestore с локальным файлом правил и демонстрационным проектом. Пример для Java 17 и эмулятора 1.19.8:
+
+```powershell
+java '-Duser.language=en' -jar C:\Temp\cloud-firestore-emulator-v1.19.8.jar --host 127.0.0.1 --port 8089 --rules firestore.rules --project_id demo-cinemaquiz --single_project_mode true
+node tests/firestore-permissions.cjs
+```
+
+JAR эмулятора загружается отдельно из официального дистрибутива Firebase и не хранится в репозитории. Тест обращается только к `127.0.0.1:8089` и проверяет правила для режимов доступа, старых викторин, защиты авторства, повышения привилегий и отзыва доступа. Браузерный тест также проверяет страницу администратора, создание аккаунта, импорт, автовоспроизведение и единственную кнопку завершения игры.

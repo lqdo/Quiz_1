@@ -11,6 +11,21 @@ service cloud.firestore {
       return isRootAdmin() ||
         (signedIn() && exists(/databases/$(database)/documents/quizEditors/$(request.auth.uid)));
     }
+    function editorAccess() {
+      return get(/databases/$(database)/documents/quizEditors/$(request.auth.uid)).data;
+    }
+    function canCreateQuiz() {
+      return isRootAdmin() || (isQuizEditor() && editorAccess().get('editScope', 'all') in ['own', 'all']);
+    }
+    function canEditQuiz(quizId, quiz) {
+      return isRootAdmin() || (isQuizEditor() && (
+        editorAccess().get('editScope', 'all') == 'all'
+        || (editorAccess().get('editScope', 'all') == 'own' && quiz.get('createdBy', '') == request.auth.uid)
+        || (editorAccess().get('editScope', 'all') == 'selected'
+          && editorAccess().get('quizIds', []) is list
+          && quizId in editorAccess().get('quizIds', []))
+      ));
+    }
     function isHost(roomId) {
       return signedIn() &&
         get(/databases/$(database)/documents/rooms/$(roomId)).data.hostUid == request.auth.uid;
@@ -24,7 +39,12 @@ service cloud.firestore {
 
     match /adminQuizzes/{quizId} {
       allow get, list: if isQuizEditor();
-      allow create, update, delete: if isQuizEditor();
+      allow create: if canCreateQuiz()
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.id == quizId;
+      allow update: if canEditQuiz(quizId, resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['createdBy']);
+      allow delete: if canEditQuiz(quizId, resource.data);
     }
 
     match /rooms/{roomId} {

@@ -61,6 +61,23 @@ module.exports = async function({ evaluate, waitFor, cdp, getDrag, profile, fs }
   assert.equal(await evaluate("(()=>{const q=CinemaQuizLocalTest.read('adminQuizzes/editor-workspace');return q.category==='Кино' && q.icon==='🎞️' && q.coverImage===editing.coverImage && q.questions[0].type==='video' && q.questions[2].image===window.editorPhoto && q.questions[2].correct===1 && q.questions[0].video.mode==='D' && q.description==='Новое описание'})()"), true);
   await evaluate("document.querySelector('[data-editor-command=close]').click()");
   assert.equal(await evaluate('view'), 'home');
+  for (const width of [1280, 981, 561, 375, 320]) {
+    await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
+    const row = await evaluate(`(() => {
+      const actions = document.querySelector('[data-action=host-game][data-id=editor-workspace]').parentElement;
+      const bounds = [...actions.children].map(button => {
+        const label = document.createRange();
+        label.selectNodeContents(button);
+        const { y, height, right } = button.getBoundingClientRect();
+        return { y, height, right, lines: label.getClientRects().length };
+      });
+      return { bounds, right: actions.getBoundingClientRect().right };
+    })()`);
+    const first = row.bounds[0];
+    assert.ok(row.bounds.every(button => button.y === first.y && button.height === first.height &&
+      button.lines === 1 && button.right <= row.right + 1), 'catalog action row at ' + width + ' ' + JSON.stringify(row));
+  }
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await evaluate("startEdit('editor-workspace');document.querySelector('[data-editor-command=select][data-index=\"2\"]').click()");
   const screenshot = await cdp('Page.captureScreenshot', { format: 'png' });

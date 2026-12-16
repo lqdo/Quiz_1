@@ -98,12 +98,14 @@ async function main() {
   assert.equal(await evaluate("(async()=>{const r=await CinemaQuizVideo.resolveSource(quizzes.find(q=>q.title==='Video Engine Test').questions[0].video.source);const ok=r.url.startsWith('blob:');r.release(r.url);return ok})()"), true);
   await evaluate("window.videoFixture=structuredClone(quizzes.find(q=>q.title==='Video Engine Test')); window.legacyFixture=sampleQuiz();");
   await require('./editor-workspace.cjs')({ evaluate, waitFor, cdp, getDrag: () => interceptedDrag, profile, fs });
+  await require('./room-recovery.cjs')({ evaluate, waitFor });
   for (const mode of ['A', 'B', 'C', 'D']) {
     await evaluate(`(async()=>{
       detachRoom(); const quiz=structuredClone(window.videoFixture);quiz.questions[0].video.mode='${mode}';
-      quiz.questions.push(structuredClone(quiz.questions[0]));quiz.questions.push(window.legacyFixture.questions[0]);
+      quiz.questions.push(structuredClone(quiz.questions[0]));quiz.questions.push(structuredClone(window.legacyFixture.questions[0]));
+      if ('${mode}' === 'D') quiz.questions[2].seconds = 3;
       liveRoom={code:'123456',uid:'local-author',role:'host',quiz}; roomAnswers={};roomPlayers={p:{nickname:'Игрок',score:0}};
-      if ('${mode}' === 'C') await CinemaQuizLocalTest.db.collection('rooms').doc('123456').collection('answers').doc('test-phone').delete();
+      if (['C', 'D'].includes('${mode}')) await CinemaQuizLocalTest.db.collection('rooms').doc('123456').collection('answers').doc('test-phone').delete();
       await CinemaQuizLocalTest.db.collection('rooms').doc('123456').set({hostUid:'local-author',public:{status:'lobby',idx:-1,total:3}});
       watchHostRoom(); await startLiveQuestion(0);setView('host');
     })()`);
@@ -133,12 +135,31 @@ async function main() {
     if (mode === 'C') assert.ok(await evaluate("Math.abs(document.querySelector('.video-stage video').currentTime-0.76)<0.08"));
     assert.ok(await evaluate("firestoreMillis(roomPublic.votingStartedAt) <= Date.now() && votingDeadline(roomPublic) > Date.now()"));
     if (mode === 'B') {
-      await evaluate("document.getElementById('test-phone').contentDocument.querySelector('.phone-answer').click()");
+      await evaluate(`{
+        const phone = document.getElementById('test-phone').contentWindow;
+        phone.CinemaQuizLocalTest.holdNextAnswer(true);
+        phone.document.querySelector('.phone-answer').click();
+      }`);
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Отправляем')", 'answer is sending');
+      await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(true); CinemaQuizLocalTest.setOffline(true)");
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Подтверждения пока нет') && document.querySelector('[data-action=live-reveal]').disabled", 'unknown answer and blocked host controls');
+      await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false); CinemaQuizLocalTest.setOffline(false)");
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Ответ принят')", 'server-stamped answer accepted');
       await evaluate("document.getElementById('test-phone').contentWindow.location.reload()");
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('#player-name')", 'phone reconnect form');
-      await evaluate("{const doc=document.getElementById('test-phone').contentDocument;doc.getElementById('player-name').value='Телефон';doc.querySelector('[data-action=join-live]').click()}");
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Ответ принят')", 'answer survives reconnect');
+    }
+    if (mode === 'C') {
+      await evaluate(`{
+        const phone = document.getElementById('test-phone').contentWindow;
+        phone.CinemaQuizLocalTest.holdNextAnswer(false);
+        phone.document.querySelector('.phone-answer').click();
+        phone.CinemaQuizLocalTest.setOffline(true);
+      }`);
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Подтверждения пока нет')", 'unsaved answer stays unknown offline');
+      await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false)");
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-answer')", 'retry allowed after authoritative answer lookup');
+      await evaluate("document.getElementById('test-phone').contentDocument.querySelector('.phone-answer').click()");
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Ответ принят')", 'retry is confirmed');
     }
     // Rerenders from player changes must retain the exact video element.
     await evaluate("window.retainedVideo=document.querySelector('.video-stage video');render()");
@@ -168,24 +189,30 @@ async function main() {
     await evaluate("document.exitFullscreen()");
     await evaluate("document.querySelector('[data-action=live-next]').click()");
     await waitFor("roomPublic.idx===1 && document.querySelector('.video-stage video')?.readyState>=2", 'preloaded next question');
+    if (mode === 'D') await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(true)");
     await evaluate("(async()=>{await startLiveQuestion(2)})()");
     await waitFor("roomPublic.idx===2 && roomPublic.status==='question'", 'legacy question after video');
     assert.equal(await evaluate("!!document.querySelector('.video-stage') || !!roomPublic.videoPhase || !!roomPublic.videoMode"), false);
     if (mode === 'D') {
-      await evaluate("firebaseDb.ref('rooms/123456/public').update({deadline:Date.now()-1,votingStartedAt:{seconds:Math.floor(Date.now()/1000)-roomPublic.seconds-1,nanoseconds:0}})");
+      await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false)");
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-counter')?.textContent.includes('ВОПРОС 3 ИЗ 3')", 'phone resyncs to current question');
+      await evaluate("document.getElementById('test-phone').contentDocument.querySelectorAll('.phone-answer')[liveRoom.quiz.questions[2].correct].click()");
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Ответ принят')", 'answer on resumed question is confirmed');
       await waitFor("roomPublic.idx===2 && roomPublic.status==='reveal'", 'ordinary question auto-reveals at deadline');
+      await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(true)");
       await evaluate("document.querySelector('[data-action=live-next]').click()");
       await waitFor("roomPublic.status==='finished'", 'host finishes after reveal');
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'same final host and phone ranking');
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('[data-room-status=room-unavailable]')", 'phone stays offline during finish');
+      await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false)");
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel h2')?.textContent==='Игра окончена' && document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'same final host and phone ranking');
       await evaluate(`{
         const frame = document.getElementById('test-phone');
         frame.hidden = false;
         frame.style.width = '320px';
         frame.contentWindow.location.reload();
       }`);
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('#player-name')", 'finished room reconnect form');
-      await evaluate("{const doc=document.getElementById('test-phone').contentDocument;doc.getElementById('player-name').value='Телефон';doc.querySelector('[data-action=join-live]').click()}");
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'final ranking survives reconnect');
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel h2')?.textContent==='Игра окончена' && document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'final ranking survives reconnect');
+      assert.equal(await evaluate("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel > p > b')?.textContent"), '1000');
       assert.equal(await evaluate(`(() => {
         const doc = document.getElementById('test-phone').contentDocument;
         const table = doc.querySelector('.live-leaderboard');

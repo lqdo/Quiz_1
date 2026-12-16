@@ -197,6 +197,7 @@
     if (session !== current || !session.ready || session.disposed || session.autoAttempted || session.config.autoplay !== true) return;
     const context = questionContext();
     if (!context || context.key !== session.key || (context.host ? roomPublic.status !== 'lobby' : session.voting || answered)) return;
+    if (context.host && (!roomIsReady() || liveRoom.resumeVideoIndex === context.index)) return;
     session.autoAttempted = true;
     playSession(session).then(started => {
       if (started && session.config.mode === 'B') return openVoting(session);
@@ -232,7 +233,7 @@
   async function openVoting(session) {
     if (!session || session.disposed || session.opening) return;
     const context = questionContext();
-    if (!context || context.key !== session.key || (context.host && roomPublic.status !== 'lobby')) return;
+    if (!context || context.key !== session.key || (context.host && (roomPublic.status !== 'lobby' || !roomIsReady()))) return;
     session.opening = true;
     try {
       if (context.host) {
@@ -317,6 +318,14 @@
       maybeAutoplay(session);
     }
     target.classList.add('has-video');
+    const disconnected = context.host && !roomIsReady();
+    current.panel.querySelectorAll('[data-video-command="play"],[data-video-command="restart"],[data-video-command="skip"],[data-video-command="answer"]').forEach(button => {
+      button.disabled = disconnected;
+    });
+    if (disconnected) {
+      current.autoAttempted = true;
+      current.video?.pause();
+    }
     target.dataset.videoLayout = current.layout || context.question.video.layout;
     const waiting = context.host ? roomPublic.status === 'lobby' : !current.voting;
     target.classList.toggle('video-watching', waiting);
@@ -340,6 +349,7 @@
     const button = event.target.closest('[data-video-command]');
     if (!button) return;
     const command = button.dataset.videoCommand;
+    if (view === 'host' && !roomIsReady() && ['play', 'restart', 'skip', 'answer'].includes(command)) return;
     try {
       if (['preview', 'preview-answer', 'remove-answer'].includes(command)) {
         editing = readEditor(); const index = Number(button.dataset.index), q = editing.questions[index];

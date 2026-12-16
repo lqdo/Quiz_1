@@ -59,6 +59,7 @@ const db = { collection, runTransaction(fn) {
   return transaction;
 } };
 const client = (script, context) => {
+  Object.assign(context, { roomIsReady: () => true, watchPlayerRoom() {}, setTimeout, clearTimeout });
   vm.createContext(context);
   vm.runInContext(script, context);
   return context;
@@ -82,9 +83,9 @@ async function main() {
   assert.equal(writes.length, 165);
   const resumed = clients[0];
   resumed.roomAnswers = {};
-  await assert.rejects(resumed.submitLiveAnswer(1), /Ответ не принят/);
+  await assert.rejects(resumed.submitLiveAnswer(1), /Сервер отклонил/);
   arrivals.set('player-165', baseTime + 20000);
-  await assert.rejects(clients[165].submitLiveAnswer(0), /Ответ не принят/);
+  await assert.rejects(clients[165].submitLiveAnswer(0), /Сервер отклонил/);
   assert.equal(writes.length, 165);
   const host = client(reveal + ranking, { firebaseDb: db, liveRoom: { code, role: 'host', quiz: { questions: [{ correct: 0 }, { correct: 0 }] } },
     roomPublic: pub, revealingIdx: null, liveError(error) { throw error; } });

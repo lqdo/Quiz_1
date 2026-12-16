@@ -20,6 +20,7 @@
   let permissions = null;
   let accountListener = null;
   let syncBusy = false;
+  let roleUnavailable = false;
   const policy = window.CinemaQuizPermissions;
   const actor = () => ({ uid: auth?.currentUser?.uid, admin: isRoot(), editor: isEditor(), permissions });
   const canEdit = quiz => policy.canEdit(actor(), quiz);
@@ -34,6 +35,9 @@
   }
   function isEditor() { return role === 'admin' || role === 'editor'; }
   function isRoot() { return role === 'admin'; }
+  window.addEventListener('hashchange', () => {
+    if (booted && currentUser) window.openRoomFromHash(isEditor(), roleUnavailable);
+  });
   function safeText(value) { return window.esc(String(value || '')); }
   function showError(error, fallback) {
     console.error(error);
@@ -370,6 +374,7 @@
     auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(console.error);
     auth.onAuthStateChanged(async user => {
       accountListener?.(); accountListener = null; permissions = null;
+      if (liveRoom && liveRoom.uid !== user?.uid) detachRoom();
       window.currentUser = user;
       if (!user) {
         try { await auth.signInAnonymously(); }
@@ -377,20 +382,30 @@
         return;
       }
       role = 'guest'; roleName = '';
+      roleUnavailable = false;
       if (!user.isAnonymous && user.email === ROOT_EMAIL) role = 'admin';
       else if (!user.isAnonymous) {
         try {
           const editor = await db.collection('quizEditors').doc(user.uid).get();
+          if (auth.currentUser?.uid !== user.uid) return;
           if (editor.exists) { role = 'editor'; permissions = editor.data(); roleName = permissions.username || user.email.split('@')[0]; }
-        } catch (error) { console.error('Роль автора недоступна:', error); }
+          else roleUnavailable = editor.metadata?.fromCache === true;
+        } catch (error) {
+          if (auth.currentUser?.uid !== user.uid) return;
+          roleUnavailable = true;
+          console.error('Роль автора недоступна:', error);
+        }
       }
       booted = true;
       setBodyRole();
-      if (isEditor()) await syncCatalog();
       const params = new URLSearchParams(location.hash.slice(1));
-      if (params.get('room')) view = 'join';
-      else if (params.get('host') && isEditor()) window.openRoomFromHash();
-      else view = 'home';
+      if (params.get('room') || params.get('host')) {
+        window.openRoomFromHash(isEditor(), roleUnavailable);
+        if (isEditor()) syncCatalog().catch(console.error);
+      } else {
+        view = 'home';
+        if (isEditor()) await syncCatalog();
+      }
       window.openSharedQuiz();
       window.render();
       if (role === 'editor') {

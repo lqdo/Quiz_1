@@ -332,19 +332,154 @@ function updateSiteNavigation() {
     else button.removeAttribute('aria-current');
   });
 }
-function render(){updateSiteNavigation();const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor'){root.innerHTML=editorHtml();scrollSelectedEditorQuestion();}if(view==='play')root.innerHTML=playHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host'){const screen=document.querySelector('.live-projector');if(screen&&document.fullscreenElement===screen){const template=document.createElement('template');template.innerHTML=hostHtml();const nextScreen=template.content.querySelector('.live-projector');screen.className=nextScreen.className;delete screen.dataset.videoLayout;screen.replaceChildren(...nextScreen.childNodes)}else root.innerHTML=hostHtml();}if(view==='player')root.innerHTML=playerHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock();applyCurrentQuizTheme()}
-function setView(v){view=v;render()}
+function render(){updateSiteNavigation();const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor'){root.innerHTML=editorHtml();scrollSelectedEditorQuestion();}if(view==='play')root.innerHTML=playHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host'){const screen=document.querySelector('.live-projector');if(screen&&document.fullscreenElement===screen){const template=document.createElement('template');template.innerHTML=hostHtml();const nextScreen=template.content.querySelector('.live-projector');screen.className=nextScreen.className;delete screen.dataset.videoLayout;screen.replaceChildren(...nextScreen.childNodes)}else root.innerHTML=hostHtml();}if(view==='player')root.innerHTML=playerHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock();applyCurrentQuizTheme();renderRoomStatus(root)}
+function setView(v) {
+  if (v !== view && liveRoom?.role === view) detachRoom();
+  if (v !== 'join') roomRecovery = null;
+  view = v;
+  render();
+}
 function quizCard(q,i){return `<article class="quiz-card"><button type="button" class="quiz-delete" data-action="delete-quiz" data-id="${q.id}" title="Удалить викторину" aria-label="Удалить викторину «${esc(q.title)}»">×</button><div class="quiz-cover ${colors[i%colors.length]}" data-action="play" data-id="${q.id}">${coverImageHtml(q, 'card-cover-image') || `<span class="cover-icon">${esc(q.icon||defaultQuizIcon)}</span>`}<span class="cover-tag">${esc(q.category||'Моя викторина')}</span></div><div class="quiz-card-body"><h3 class="quiz-title" title="${esc(q.title)}">${esc(q.title)}</h3><div class="quiz-meta"><span>${q.questions.length} вопросов</span><span>Создано ${new Date(q.created||Date.now()).toLocaleDateString('ru-RU')}</span></div><div class="card-bottom"><span class="card-status">● Готова к игре</span><div class="card-actions"><button class="mini-action" data-action="edit" data-id="${q.id}">Изменить</button><button class="mini-action" data-action="play" data-id="${q.id}">Играть отдельно</button><button class="mini-action" data-action="host-game" data-id="${q.id}" title="Запустить экран ожидания">Экран ожидания</button></div></div></div></article>`}
-function detachRoom(){if(liveClock)clearInterval(liveClock);roomRefs.forEach(r=>r.ref.off('value',r.fn));roomRefs=[];liveRoom=null;roomPublic=null;roomPlayers={};roomAnswers={};}
-function watchRef(ref,fn){ref.on('value',fn,e=>liveError(e));roomRefs.push({ref,fn})}
+let roomConnection = null, roomRecovery = null, roomOffline = !navigator.onLine;
+function roomIsReady() {
+  return !roomOffline && (!roomConnection ||
+    (roomConnection.public && roomConnection.answer && !roomConnection.error));
+}
+function roomIssue(error) {
+  return ['permission-denied', 'unauthenticated'].includes(error.code) ? 'room-access' :
+    String(error.code || '').startsWith('room-') ? error.code : 'room-unavailable';
+}
+const roomMessages = {
+  'room-access': 'Нет доступа к комнате. Проверьте, под какой учётной записью вы вошли.',
+  'room-owner': 'Комната принадлежит другой учётной записи. Войдите под аккаунтом ведущего, который её создал.',
+  'room-missing': 'Комната недоступна или удалена. Проверьте код или ссылку у ведущего.',
+  'room-finished': 'Игра уже завершилась. Итоги доступны участникам, которые вошли в эту комнату.',
+  'room-snapshot': 'На этом устройстве нет снимка викторины. Откройте ссылку в исходном браузере и профиле ведущего.',
+  'room-unavailable': 'Связь с комнатой потеряна. Проверьте интернет и дождитесь восстановления или нажмите «Повторить подключение».',
+  'room-answer': 'Связь с комнатой есть. Проверяем, сохранился ли ваш ответ.'
+};
+function roomStatusHtml() {
+  const error = roomRecovery?.error || roomConnection?.error;
+  const state = error || (roomOffline ? 'room-unavailable' : roomRecovery?.running ? 'connecting' :
+    roomConnection && !roomIsReady() ? (roomConnection.public ? 'room-answer' : roomConnection.stale ? 'room-unavailable' : 'connecting') :
+      view === 'player' && pendingLiveAnswer?.unknown ? 'room-answer' : '');
+  if (!state) return '';
+  const action = ['room-owner', 'room-access'].includes(state) && roomRecovery?.role === 'host'
+    ? '<button class="button secondary" type="button" onclick="showAdminLogin()">Войти</button>'
+    : ['room-finished', 'room-snapshot'].includes(state) ? '' :
+      '<button class="button secondary" data-action="room-retry">Повторить подключение</button>';
+  return '<aside class="room-connection" role="status" data-room-status="' + state + '"><span>' +
+    (roomMessages[state] || 'Подключаемся к комнате. Дождитесь актуального состояния.') + '</span>' + action + '</aside>';
+}
+function renderRoomStatus(root) {
+  if (!['host', 'player', 'join'].includes(view)) return;
+  const target = view === 'host' ? root.querySelector('.live-projector') || root : root;
+  target.insertAdjacentHTML('afterbegin', roomStatusHtml());
+  if (view === 'player' && liveRoom && roomPublic && roomPublic.status !== 'finished') {
+    root.insertAdjacentHTML('beforeend', '<p class="room-player-score">Ваш счёт: <strong>' + livePlayerScore() + '</strong></p>');
+  }
+  if (view === 'host' && !roomIsReady()) {
+    root.querySelectorAll('[data-action="live-start"],[data-action="live-reveal"],[data-action="live-next"],[data-action="live-finish"]').forEach(button => { button.disabled = true; });
+  }
+}
+function livePlayerScore() {
+  const score = roomPublic?.leaderboard?.find(row => row.nickname === liveRoom.nickname)?.score ??
+    roomPlayers[liveRoom.uid]?.score ?? 0;
+  return Number(score) || 0;
+}
+function detachRoom() {
+  detachListenersOnly();
+  liveRoom = null; roomPublic = null; roomPlayers = {}; roomAnswers = {};
+  roomConnection = null; roomRecovery = null; pendingLiveAnswer = null;
+}
+function watchRef(ref, fn, channel) {
+  const connection = roomConnection;
+  const receive = snapshot => {
+    if (roomConnection !== connection) return;
+    if (snapshot.metadata?.fromCache || roomOffline) {
+      if (channel) {
+        if (channel === 'public' && connection.public && liveRoom.role === 'host') liveRoom.resumePending = true;
+        connection[channel] = false;
+        connection.stale = true;
+        if (pendingLiveAnswer) pendingLiveAnswer.unknown = true;
+        render();
+      }
+      return;
+    }
+    if (snapshot.metadata?.hasPendingWrites) return;
+    if (channel) connection[channel] = true;
+    fn(snapshot);
+  };
+  ref.on('value', receive, error => {
+    if (roomConnection !== connection) return;
+    connection.error = roomIssue(error);
+    if (pendingLiveAnswer) pendingLiveAnswer.unknown = true;
+    render();
+  });
+  roomRefs.push({ref, fn: receive});
+}
+function watchRoomState(base) {
+  watchRef(base.child('public'), snapshot => {
+    roomPublic = snapshot.val();
+    if (roomPublic && liveRoom.resumePending) {
+      liveRoom.resumePending = false;
+      liveRoom.resumeVideoIndex = roomPublic.idx;
+    }
+    if (!roomPublic) roomConnection.error = 'room-missing';
+    else if (roomConnection.error === 'room-missing') roomConnection.error = null;
+    render();
+  }, 'public');
+}
+function retryRoom() {
+  if (roomOffline) return;
+  if (liveRoom?.role === 'host') {
+    liveRoom.resumePending = true;
+    watchHostRoom();
+  }
+  else if (liveRoom?.role === 'player') watchPlayerRoom();
+  else if (roomRecovery?.roleUnavailable) location.reload();
+  else if (roomRecovery?.role === 'host') openRoomFromHash(roomRecovery.canHost);
+  else if (roomRecovery?.role === 'player') {
+    roomRecovery.running = false;
+    recoverLivePlayer(roomRecovery.code, roomRecovery.nickname);
+  }
+  render();
+}
+window.addEventListener('offline', () => {
+  roomOffline = true;
+  if (roomRecovery?.running) roomRecovery = { ...roomRecovery, running: false, error: 'room-unavailable' };
+  if (roomConnection) {
+    roomConnection.public = false;
+    roomConnection.answer = liveRoom?.role !== 'player';
+    roomConnection.stale = true;
+  }
+  if (pendingLiveAnswer) pendingLiveAnswer.unknown = true;
+  if (view === 'host' || view === 'player' || (view === 'join' && roomRecovery)) render();
+});
+window.addEventListener('online', () => {
+  roomOffline = false;
+  if (view === 'host' || view === 'player' || (view === 'join' && roomRecovery)) retryRoom();
+});
 function detachListenersOnly(){if(liveClock)clearInterval(liveClock);roomRefs.forEach(r=>r.ref.off('value',r.fn));roomRefs=[]}
 function hostHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаем игру…</div>`;const code=liveRoom.code,players=Object.values(roomPlayers),status=roomPublic.status;let body='';if(status==='lobby')body=`<div class="live-lobby">${qrWithQuizCover(liveRoom.quiz, '<div class="qr-stage" id="room-qr">Загрузка QR-кода…</div>')}<div class="room-code-box"><small>КОД ИГРЫ</small><strong>${code}</strong><p>Зрители сканируют QR-код и вводят никнейм на телефоне.</p><div class="connected-count">${players.length} ${plural(players.length,'игрок подключён','игрока подключено','игроков подключено')}</div><div class="player-pills">${players.map(p=>`<span>${esc(p.nickname||'Игрок')}</span>`).join('')||'<span>Ожидаем участников…</span>'}</div><button class="button primary" data-action="live-start" ${players.length?'':'disabled'}>Начать викторину</button></div></div>`;else if(status==='question')body=`<div class="projector-question"><div class="projector-kicker">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}</div><div class="projector-timer" id="host-timer">—</div><h2>${esc(roomPublic.question||'')}</h2><div class="projector-options">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option"><b>${String.fromCharCode(65+i)}</b>${esc(x)}</div>`).join('')}</div><p class="tip">Игроки отвечают на телефонах · ответили: ${Object.values(roomAnswers).filter(a=>a&&a[roomPublic.idx]!=null).length}</p><button class="button primary" data-action="live-reveal">Показать ответы</button></div>`;else if(status==='reveal')body=`<div class="projector-question"><div class="projector-kicker">ОТВЕТ</div><h2>${esc(roomPublic.question||'')}</h2><div class="projector-options">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}"><b>${String.fromCharCode(65+i)}</b>${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><h3>Таблица лидеров</h3>${leaderboardHtml()}<div class="editor-tools"><button class="button primary" data-action="live-next">${roomPublic.idx+1>=roomPublic.total?'Завершить игру':'Следующий вопрос →'}</button>${roomPublic.idx+1<roomPublic.total?'<button class="button ghost" data-action="live-finish">Закончить игру</button>':''}</div></div>`;else body=`<div class="projector-question"><div class="result-emoji">🏆</div><h2>${status==='finished'?'Игра завершена':'Комната закрыта'}</h2><h3>Итоговая таблица</h3>${leaderboardHtml()}<button class="button secondary" data-action="home">К моим викторинам</button></div>`;return `<div class="live-head"><div><div class="eyebrow">ТРАНСЛЯЦИЯ НА ЭКРАНЕ</div><h1 class="page-title">${esc(roomPublic.title)}</h1></div><div class="room-badge">КОД <b>${code}</b></div></div><div class="live-projector panel">${body}</div><div class="live-host-footer"><span>Подключено: ${players.length}</span><div><button class="button secondary" data-action="fullscreen">На весь экран</button> <button class="button ghost" data-action="leave-live">Выйти из комнаты</button></div></div>`}
-function startHostClock(){if(liveClock)clearInterval(liveClock);if(view!=='host'||!roomPublic)return;if(roomPublic.status==='lobby'){const code=liveRoom.code,target=document.getElementById('room-qr');if(target&&window.QRCode){target.innerHTML='';new QRCode(target,{text:roomJoinUrl(code),width:250,height:250,correctLevel:QRCode.CorrectLevel.M})}return}if(roomPublic.status!=='question')return;const tick=()=>{if(!roomPublic||roomPublic.status!=='question')return;const left=Math.max(0,Math.ceil((roomPublic.deadline-hostClockOrigin-performance.now())/1000));const el=document.getElementById('host-timer');if(el)el.textContent=left+' сек.';if((roomPublic.votingClosed||left===0)&&performance.now()>=autoRevealRetryAt){autoRevealRetryAt=performance.now()+2000;revealLiveQuestion(true)}};tick();liveClock=setInterval(tick,500)}
-function playerHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаемся…</div>`;const ans=roomAnswers?.[roomPublic.idx],status=roomPublic.status;const submitting=pendingLiveAnswer===liveRoom.code+'/'+liveRoom.uid+'/'+roomPublic.idx;let body='';if(status==='lobby')body=`<div class="waiting-mark">✓</div><h2>Вы в игре, ${esc(liveRoom.nickname)}!</h2><p>Ведущий скоро запустит викторину. Смотрите на большой экран.</p><div class="waiting-dots">Ожидаем начало<span>•••</span></div>`;else if(status==='question')body=`<div class="phone-counter">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}<span id="player-timer">— сек.</span></div><h2 class="phone-question">${esc(roomPublic.question||'')}</h2>${ans?`<div class="phone-wait">Ответ принят ✓<small>Ждём остальные ответы и ведущего…</small></div>`:roomPublic.votingClosed?`<div class="phone-wait">Голосование закрыто</div>`:`<div class="phone-answers">${(roomPublic.options||[]).map((x,i)=>`<button class="phone-answer" data-action="live-answer" data-option="${i}" ${submitting?'disabled':''}>${esc(x)}</button>`).join('')}</div>`}`;else if(status==='reveal'){const mine=roomAnswers?.[roomPublic.idx],correct=mine&&Number(mine.option)===Number(roomPublic.correctIndex);body=`<div class="projector-kicker">${correct?'ВЕРНО! +1000':'ВОПРОС ЗАВЕРШЁН'}</div><h2>${esc(roomPublic.question||'')}</h2><div class="phone-answer-reveal">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}">${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><h3>Таблица лидеров</h3>${leaderboardHtml()}<p class="tip">Следующий вопрос появится после команды ведущего.</p>`}else body=`<div class="result-emoji">🏁</div><h2>Игра окончена</h2><p>${esc(liveRoom.nickname)}, ваш счёт: <b>${roomPublic.leaderboard?.find(row=>row.nickname===liveRoom.nickname)?.score??roomPlayers[liveRoom.uid]?.score??0}</b></p>${leaderboardHtml()}`;return `<div class="phone-game"><div class="phone-brand">ЦЕНТРАЛЬНЫЙ <span>№ ${liveRoom.code}</span></div><div class="panel phone-panel">${body}</div><button class="button ghost" data-action="leave-live">Выйти из игры</button></div>`}
-function joinHtml(){return `<div class="join-wrap"><div class="eyebrow">ИГРА В ЗАЛЕ</div><h1 class="page-title">Подключиться к викторине</h1><p class="subhead">Отсканируйте QR-код на экране или введите код игры. Придумайте никнейм — под ним вы появитесь в таблице лидеров.</p><div class="panel join-panel"><div class="field"><label>Код игры</label><input id="room-code" inputmode="numeric" placeholder="Например, 482193" maxlength="6" value="${(new URLSearchParams(location.hash.slice(1)).get('room') || '').replace(/\D/g, '').slice(0,6)}"></div><div class="field"><label>Ваш никнейм</label><input id="player-name" maxlength="20" placeholder="Например, Киноман"></div><button class="button primary" style="width:100%" data-action="join-live">Войти в игру →</button><p class="tip" style="margin-top:13px">Никнейм виден ведущему и другим участникам.</p></div></div>`}
-document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await startLiveQuestion(0);if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer')await submitLiveAnswer(Number(el.dataset.option));if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
+function startHostClock(){if(liveClock)clearInterval(liveClock);if(view!=='host'||!roomPublic)return;if(roomPublic.status==='lobby'){const code=liveRoom.code,target=document.getElementById('room-qr');if(target&&window.QRCode){target.innerHTML='';new QRCode(target,{text:roomJoinUrl(code),width:250,height:250,correctLevel:QRCode.CorrectLevel.M})}return}if(roomPublic.status!=='question'||!roomIsReady())return;const tick=()=>{if(!roomPublic||roomPublic.status!=='question'||!roomIsReady())return;const left=Math.max(0,Math.ceil((roomPublic.deadline-hostClockOrigin-performance.now())/1000));const el=document.getElementById('host-timer');if(el)el.textContent=left+' сек.';if((roomPublic.votingClosed||left===0)&&performance.now()>=autoRevealRetryAt){autoRevealRetryAt=performance.now()+2000;revealLiveQuestion(true)}};tick();liveClock=setInterval(tick,500)}
+function playerVotingHtml() {
+  const key = String(roomPublic.idx);
+  if (roomAnswers[key]) return `<div class="phone-wait">Ответ принят ✓<small>Ждём остальные ответы и ведущего…</small></div>`;
+  if (pendingLiveAnswer?.key === key) {
+    const message = pendingLiveAnswer.unknown ? 'Подтверждения пока нет. Дождитесь проверки ответа.' : 'Отправляем ответ…';
+    return `<div class="phone-wait" role="status">${message}</div>`;
+  }
+  if (roomPublic.votingClosed) return `<div class="phone-wait">Голосование закрыто</div>`;
+  if (!roomIsReady()) return `<div class="phone-wait">Ждём актуальное состояние голосования</div>`;
+  return `<div class="phone-answers">${(roomPublic.options || []).map((option, index) =>
+    `<button class="phone-answer" data-action="live-answer" data-option="${index}">${esc(option)}</button>`).join('')}</div>`;
+}
+function playerHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаемся…</div>`;const status=roomPublic.status;let body='';if(status==='lobby')body=`<div class="waiting-mark">✓</div><h2>Вы в игре, ${esc(liveRoom.nickname)}!</h2><p>Ведущий скоро запустит викторину. Смотрите на большой экран.</p><div class="waiting-dots">Ожидаем начало<span>•••</span></div>`;else if(status==='question')body=`<div class="phone-counter">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}<span id="player-timer">— сек.</span></div><h2 class="phone-question">${esc(roomPublic.question||'')}</h2>${playerVotingHtml()}`;else if(status==='reveal'){const mine=roomAnswers?.[roomPublic.idx],correct=mine&&Number(mine.option)===Number(roomPublic.correctIndex);body=`<div class="projector-kicker">${correct?'ВЕРНО! +1000':'ВОПРОС ЗАВЕРШЁН'}</div><h2>${esc(roomPublic.question||'')}</h2><div class="phone-answer-reveal">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}">${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><h3>Таблица лидеров</h3>${leaderboardHtml()}<p class="tip">Следующий вопрос появится после команды ведущего.</p>`}else body=`<div class="result-emoji">🏁</div><h2>Игра окончена</h2><p>${esc(liveRoom.nickname)}, ваш счёт: <b>${livePlayerScore()}</b></p>${leaderboardHtml()}`;return `<div class="phone-game"><div class="phone-brand">ЦЕНТРАЛЬНЫЙ <span>№ ${liveRoom.code}</span></div><div class="panel phone-panel">${body}</div><button class="button ghost" data-action="leave-live">Выйти из игры</button></div>`}
+function joinHtml(){if(roomRecovery?.role==='host')return `<div class="join-wrap"><a class="back-link" href="#" data-action="leave-live">← К викторинам</a><h1 class="page-title">Возврат в комнату ${esc(roomRecovery.code)}</h1></div>`;return `<div class="join-wrap"><div class="eyebrow">ИГРА В ЗАЛЕ</div><h1 class="page-title">Подключиться к викторине</h1><p class="subhead">Отсканируйте QR-код на экране или введите код игры. Придумайте никнейм — под ним вы появитесь в таблице лидеров.</p><div class="panel join-panel"><div class="field"><label>Код игры</label><input id="room-code" inputmode="numeric" placeholder="Например, 482193" maxlength="6" value="${(roomRecovery?.code || new URLSearchParams(location.hash.slice(1)).get('room') || '').replace(/\D/g, '').slice(0,6)}"></div><div class="field"><label>Ваш никнейм</label><input id="player-name" value="${esc(roomRecovery?.nickname || '')}" maxlength="20" placeholder="Например, Киноман"></div><button class="button primary" style="width:100%" data-action="join-live">Войти в игру →</button><p class="tip" style="margin-top:13px">Никнейм виден ведущему и другим участникам.</p></div></div>`}
+document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='room-retry'){retryRoom();return}if(['live-start','live-reveal','live-next','live-finish','live-answer'].includes(a)&&!roomIsReady())return;if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await startLiveQuestion(0);if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer')await submitLiveAnswer(Number(el.dataset.option));if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
 /* Access bootstrap renders after Firebase restores the signed-in user. */
-function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question')return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left+' сек.'};tick();liveClock=setInterval(tick,500)}
+function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question'||!roomIsReady())return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left+' сек.'};tick();liveClock=setInterval(tick,500)}
 document.addEventListener('click',e=>{const el=e.target.closest('[data-action="fullscreen"]');if(el){const target=document.querySelector('.live-projector');if(target?.requestFullscreen)target.requestFullscreen().catch(()=>toast('Не удалось включить полный экран'))}});
 
 var questionHtmlBeforePhoto=questionHtml;
@@ -408,24 +543,34 @@ saveQuiz=function(){if(pendingCoverUpload){toast('Подождите, облож
 var pendingLiveAnswer = null;
 
 async function submitLiveAnswer(option) {
-  if (!liveRoom || liveRoom.role !== 'player' || roomPublic?.status !== 'question' || roomPublic.votingClosed) return;
+  if (!roomIsReady() || !liveRoom || liveRoom.role !== 'player' || roomPublic?.status !== 'question' || roomPublic.votingClosed) return;
   if (!Number.isInteger(option) || option < 0 || option >= roomPublic.options.length) return;
   const { code, uid } = liveRoom;
-  const index = roomPublic.idx;
-  const key = String(index);
-  const requestId = code + '/' + uid + '/' + key;
-  if (pendingLiveAnswer === requestId || roomAnswers?.[key]) return;
-  pendingLiveAnswer = requestId;
+  const key = String(roomPublic.idx);
+  if (pendingLiveAnswer?.key === key || roomAnswers?.[key]) return;
+  const request = { key, unknown: false };
+  pendingLiveAnswer = request;
+  const timeout = setTimeout(() => {
+    if (pendingLiveAnswer !== request) return;
+    request.unknown = true;
+    render();
+  }, 5000);
   render();
   try {
     const ref = firebaseDb.collection('rooms').doc(code).collection('answers').doc(uid);
     await ref.set({ byQuestion: { [key]: { option, at: firebase.firestore.FieldValue.serverTimestamp() } } }, { merge: true });
     if (liveRoom?.code === code && liveRoom.uid === uid) roomAnswers[key] ??= { option };
+    if (pendingLiveAnswer === request) pendingLiveAnswer = null;
   } catch (error) {
-    if (error.code === 'permission-denied') throw new Error('Ответ не принят. Голосование закрыто или ответ уже получен.');
-    throw error;
+    if (pendingLiveAnswer === request) {
+      request.unknown = true;
+      if (roomIsReady()) watchPlayerRoom();
+    }
+    if (error.code === 'permission-denied') throw new Error('Сервер отклонил эту отправку. Проверяем, сохранился ли ответ ранее.');
+    if (!['unavailable', 'deadline-exceeded', 'cancelled'].includes(error.code)) throw error;
   } finally {
-    if (pendingLiveAnswer === requestId) pendingLiveAnswer = null;
+    clearTimeout(timeout);
+    if (pendingLiveAnswer === request && !request.unknown) pendingLiveAnswer = null;
     if (liveRoom?.code === code && liveRoom.uid === uid) render();
   }
 }
@@ -474,14 +619,15 @@ function firestoreRoomRef(path){
   once(event){if(event!=='value')return Promise.reject(new Error('Unsupported Firestore event'));return get()},
   on(event,fn,err){
    if(event!=='value')return;
-   let source,coll=false;
+   let source;
    if(parts.length===2)source=roomDoc();
-   else if(parts[2]==='players'&&parts.length===3){source=playerCol();coll=true}
-   else if(parts[2]==='answers'&&parts.length===3){source=answerCol();coll=true}
+   else if(parts[2]==='players'&&parts.length===3)source=playerCol();
+   else if(parts[2]==='answers'&&parts.length===3)source=answerCol();
    else if(parts[2]==='players'&&parts.length>=4)source=playerCol().doc(parts[3]);
    else if(parts[2]==='answers'&&parts.length>=4)source=answerCol().doc(parts[3]);
    else source=roomDoc();
-   const unsub=source.onSnapshot(s=>fn(snap(coll?valFrom(s):valFrom(s))),e=>err&&err(e));
+   const unsub=source.onSnapshot({includeMetadataChanges:true},
+    s=>fn({...snap(valFrom(s)),metadata:s.metadata}),e=>err&&err(e));
    subs.set(fn,unsub)
   },
   off(event,fn){const u=subs.get(fn);if(u){u();subs.delete(fn)}},
@@ -571,14 +717,20 @@ async function createLiveRoom(id){
 }
 function watchHostRoom(){
  if(!liveRoom)return;detachListenersOnly();const code=liveRoom.code,base=firebaseDb.ref('rooms/'+code);
- watchRef(base.child('public'),s=>{roomPublic=s.val();render()});
+ roomConnection = { public: false, answer: true };
+ watchRoomState(base);
  watchRef(base.child('players'),s=>{roomPlayers=s.val()||{};render()});
  watchRef(base.child('answers'),s=>{roomAnswers=s.val()||{}})
 }
 function watchPlayerRoom(){
  detachListenersOnly();const base=firebaseDb.ref('rooms/'+liveRoom.code);
- watchRef(base.child('public'),s=>{roomPublic=s.val();render()});
- watchRef(base.child('answers/'+liveRoom.uid),s=>{roomAnswers=Object.fromEntries(Object.entries(s.val()||{}).filter(([, answer])=>answer.at!=null));render()});
+ roomConnection = { public: false, answer: false };
+ watchRoomState(base);
+ watchRef(base.child('answers/'+liveRoom.uid),s=>{
+  roomAnswers=Object.fromEntries(Object.entries(s.val()||{}).filter(([, answer])=>answer.at!=null));
+  if (pendingLiveAnswer && (pendingLiveAnswer.unknown || roomAnswers[pendingLiveAnswer.key])) pendingLiveAnswer = null;
+  render();
+ }, 'answer');
  watchRef(base.child('players/'+liveRoom.uid),s=>{const p=s.val()||{};roomPlayers={[liveRoom.uid]:p};render()})
 }
 function liveQuestionData(i){
@@ -599,7 +751,7 @@ function votingDeadline(question) {
  return start == null ? question.deadline : start + Math.round(question.seconds * 1000);
 }
 async function revealLiveQuestion(automatic = false) {
- if (liveRoom?.role !== 'host' || roomPublic?.status !== 'question') return;
+ if (!roomIsReady() || liveRoom?.role !== 'host' || roomPublic?.status !== 'question') return;
  const { code, quiz } = liveRoom;
  const { idx } = roomPublic;
  const key = code + '/' + idx;
@@ -655,22 +807,57 @@ async function hostNext(){
  await startLiveQuestion(roomPublic.idx+1)
 }
 async function joinLiveRoom(){
- try{
-  const code=(document.getElementById('room-code')?.value||'').replace(/\D/g,'').slice(0,6);let nickname=(document.getElementById('player-name')?.value||'').trim();
-  if(code.length!==6)throw new Error('Введите шестизначный код игры.');if(nickname.length<2||nickname.length>20)throw new Error('Никнейм должен содержать от 2 до 20 символов.');
-  const user=await ensureFirebase(),room=firebaseDb.collection('rooms').doc(code),roomSnap=await room.get(),pub=roomSnap.data()?.public;
-  if(!pub)throw new Error('Игра не найдена или уже завершена.');
-  const player=room.collection('players').doc(user.uid),nickRef=room.collection('nicknames').doc(roomNicknameKey(nickname));
-  await firebaseDb.runTransaction(async tx=>{
-   const [ps,ns]=await Promise.all([tx.get(player),tx.get(nickRef)]);
-   if(ps.exists){const existing=ps.data();nickname=existing.nickname;return}
-   if(pub.status==='finished')throw new Error('Игра уже завершена.');
-   if(ns.exists&&ns.data().uid!==user.uid)throw new Error('Такой никнейм уже занят. Придумайте другой.');
-   tx.set(player,{nickname,nicknameKey:roomNicknameKey(nickname),score:0});
-   tx.set(nickRef,{uid:user.uid,nickname})
-  });
-  liveRoom={code,role:'player',uid:user.uid,nickname};roomPublic=pub;roomPlayers={[user.uid]:{nickname,score:0}};roomAnswers={};watchPlayerRoom();setView('player')
- }catch(e){liveError(e)}
+ const code = (document.getElementById('room-code')?.value || '').replace(/\D/g, '');
+ const nickname = (document.getElementById('player-name')?.value || '').trim();
+ if (code.length !== 6) { toast('Введите шестизначный код игры.'); return; }
+ if (nickname.length < 2 || nickname.length > 20) { toast('Никнейм должен содержать от 2 до 20 символов.'); return; }
+ await recoverLivePlayer(code, nickname);
+}
+function setRoomIssue(attempt, error) {
+ if (roomRecovery !== attempt || view !== 'join') return;
+ attempt.running = false;
+ attempt.error = roomIssue(error);
+ render();
+}
+async function recoverLivePlayer(code, nickname = '') {
+ if (!/^\d{6}$/.test(code) || (roomRecovery?.running && roomRecovery.code === code && roomRecovery.nickname === nickname)) return;
+ const attempt = roomRecovery = { code, role: 'player', nickname, running: !roomOffline };
+ if (roomOffline) { setRoomIssue(attempt, { code: 'room-unavailable' }); return; }
+ render();
+ try {
+  const user = await ensureFirebase(), room = firebaseDb.collection('rooms').doc(code);
+  const player = room.collection('players').doc(user.uid);
+  const [roomSnapshot, playerSnapshot] = await Promise.all([room.get({ source: 'server' }), player.get({ source: 'server' })]);
+  const pub = roomSnapshot.data()?.public;
+  if (roomRecovery !== attempt || view !== 'join' || currentUser?.uid !== user.uid) return;
+  if (!pub) { setRoomIssue(attempt, { code: 'room-missing' }); return; }
+  let participant = playerSnapshot.data();
+  if (!participant) {
+   if (pub.status === 'finished') { setRoomIssue(attempt, { code: 'room-finished' }); return; }
+   if (!nickname) { roomRecovery = null; render(); return; }
+   const nicknameKey = roomNicknameKey(nickname), nickRef = room.collection('nicknames').doc(nicknameKey);
+   participant = await firebaseDb.runTransaction(async tx => {
+    const [existing, nick, latest] = await Promise.all([tx.get(player), tx.get(nickRef), tx.get(room)]);
+    if (existing.exists) return existing.data();
+    if (!latest.data()?.public) throw Object.assign(new Error(), { code: 'room-missing' });
+    if (latest.data().public.status === 'finished') throw Object.assign(new Error(), { code: 'room-finished' });
+    if (nick.exists && nick.data().uid !== user.uid) throw Object.assign(new Error('Такой никнейм уже занят. Придумайте другой.'), { code: 'nickname-taken' });
+    const data = { nickname, nicknameKey, score: 0 };
+    tx.set(player, data);
+    tx.set(nickRef, { uid: user.uid, nickname });
+    return data;
+   });
+  }
+  if (roomRecovery !== attempt || view !== 'join' || currentUser?.uid !== user.uid) return;
+  detachRoom();
+  liveRoom = { code, role: 'player', uid: user.uid, nickname: participant.nickname };
+  roomPublic = pub; roomPlayers = { [user.uid]: participant };
+  history.replaceState(null, '', roomJoinUrl(code));
+  watchPlayerRoom(); setView('player');
+ } catch (error) {
+  if (error.code === 'nickname-taken' && roomRecovery === attempt) { attempt.running = false; render(); toast(error.message); }
+  else setRoomIssue(attempt, error);
+ }
 }
 function rankLivePlayers(players) {
  const compare = (a, b) => b.score - a.score ||
@@ -695,8 +882,34 @@ function leaderboardHtml(){
  });
  return '<div class="leaderboard live-leaderboard">' + header + rows.join('') + '</div>';
 }
-function openRoomFromHash(){
- const params=new URLSearchParams(location.hash.slice(1)),code=params.get('room'),hostCode=params.get('host');
- if(code){setView('join');return}
- if(hostCode){const quiz=JSON.parse(sessionStorage.getItem('kviz_host_'+hostCode)||localStorage.getItem('kviz_host_'+hostCode)||'null');if(quiz){ensureFirebase().then(user=>firebaseDb.collection('rooms').doc(hostCode).get().then(s=>{if(s.data()?.hostUid!==user.uid)throw new Error('Эта комната создана в другом браузере.');liveRoom={code:hostCode,role:'host',uid:user.uid,quiz};watchHostRoom();setView('host')})).catch(liveError)}}
+async function openRoomFromHash(canHost, roleUnavailable = false) {
+ const params = new URLSearchParams(location.hash.slice(1)), code = params.get('room'), hostCode = params.get('host');
+ if (!code && !hostCode) return;
+ if (view === 'host' && liveRoom?.role === 'host' && liveRoom.code === hostCode && !code) return;
+ if (view === 'player' && liveRoom?.role === 'player' && liveRoom.code === code) return;
+ setView('join');
+ if (code) { await recoverLivePlayer(code); return; }
+ const attempt = roomRecovery = { code: hostCode, role: 'host', canHost, roleUnavailable, running: !roomOffline };
+ render();
+ if (roleUnavailable || roomOffline) { setRoomIssue(attempt, { code: 'room-unavailable' }); return; }
+ if (!canHost) { setRoomIssue(attempt, { code: 'room-access' }); return; }
+  if (!/^\d{6}$/.test(hostCode)) { setRoomIssue(attempt, { code: 'room-missing' }); return; }
+ try {
+  const user = await ensureFirebase();
+  const snapshot = await firebaseDb.collection('rooms').doc(hostCode).get({ source: 'server' });
+  if (roomRecovery !== attempt || view !== 'join' || currentUser?.uid !== user.uid) return;
+  const data = snapshot.data();
+  if (!data?.public) { setRoomIssue(attempt, { code: 'room-missing' }); return; }
+  if (data.hostUid !== user.uid) { setRoomIssue(attempt, { code: 'room-owner' }); return; }
+  let quiz;
+  try { quiz = JSON.parse(sessionStorage.getItem('kviz_host_' + hostCode) || localStorage.getItem('kviz_host_' + hostCode)); }
+  catch { /* Missing or unreadable local snapshot. */ }
+  if (!quiz?.questions?.length || (data.public.idx >= 0 && !quiz.questions[data.public.idx])) {
+   setRoomIssue(attempt, { code: 'room-snapshot' }); return;
+  }
+  detachRoom();
+  liveRoom = { code: hostCode, role: 'host', uid: user.uid, quiz, resumePending: true, resumeVideoIndex: data.public.idx };
+  roomPublic = data.public;
+  watchHostRoom(); setView('host');
+ } catch (error) { setRoomIssue(attempt, error); }
 }

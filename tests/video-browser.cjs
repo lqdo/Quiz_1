@@ -21,7 +21,7 @@ async function main() {
   assert.ok(targets?.[0], 'Chrome debugging endpoint is available');
   socket = new WebSocket(targets[0].webSocketDebuggerUrl);
   await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
-  let sequence = 0;
+  let sequence = 0, interceptedDrag = null;
   const pending = new Map(), errors = [], network = [];
   socket.onmessage = event => {
     const message = JSON.parse(event.data);
@@ -31,6 +31,7 @@ async function main() {
     }
     if (message.method === 'Runtime.exceptionThrown') errors.push(message.params.exceptionDetails.exception?.description || message.params.exceptionDetails.text);
     if (message.method === 'Network.requestWillBeSent') network.push(message.params.request.url);
+    if (message.method === 'Input.dragIntercepted') interceptedDrag = message.params.data;
   };
   const cdp = (method, params = {}) => new Promise((resolve, reject) => {
     const id = ++sequence; pending.set(id, { resolve, reject }); socket.send(JSON.stringify({ id, method, params }));
@@ -63,8 +64,14 @@ async function main() {
     clearInterval(timer); stream.getTracks().forEach(track=>track.stop());
     window.testMp4=new File(chunks,'cinemaquiz-test.mp4',{type:'video/mp4'});
   })()`);
-  await evaluate(`document.querySelector('[data-action=new]').click();
-    document.getElementById('quiz-title').value='Video Engine Test';
+  await evaluate("document.querySelector('[data-action=new]').click()");
+  assert.equal(await evaluate("editorSection==='settings' && !!document.querySelector('label[for=quiz-title]')"), true);
+  await evaluate(`document.querySelector('[data-editor-command=questions]').click();
+    document.querySelector('[data-q-text]').value='Черновик вопроса';
+    document.querySelector('[data-action=save-quiz]').click();`);
+  assert.equal(await evaluate("editorSection==='settings' && document.activeElement.id==='quiz-title' && editing.questions[0].text==='Черновик вопроса'"), true);
+  await evaluate(`document.getElementById('quiz-title').value='Video Engine Test';
+    document.querySelector('[data-editor-command=questions]').click();
     document.querySelector('[data-q-text]').value='Какой кадр показан?';
     document.querySelector('[data-option="0-0"]').value='Первый';
     document.querySelector('[data-option="0-1"]').value='Второй';
@@ -80,7 +87,9 @@ async function main() {
   await evaluate("document.querySelector('.video-preview [data-video-command=play]').click()");
   await waitFor("document.querySelector('.video-preview video').currentTime >= 0.79 && document.querySelector('.video-preview video').paused", 'preview trim end');
   await evaluate("document.querySelector('[data-action=save-quiz]').click()");
-  await waitFor("view === 'home' && quizzes.some(q=>q.title==='Video Engine Test')", 'video saved');
+  await waitFor("view === 'editor' && quizzes.some(q=>q.title==='Video Engine Test')", 'video saved without closing editor');
+  await evaluate("document.querySelector('[data-editor-command=close]').click()");
+  await waitFor("view === 'home'", 'close saved editor');
   assert.equal(await evaluate("quizzes.find(q=>q.title==='Video Engine Test').questions[0].video.volume"), 0.35);
   console.log('PASS MP4 upload, preview, clip boundaries, volume, answer asset and save');
   // A reload proves IndexedDB is used, rather than an in-memory File/object URL.
@@ -88,6 +97,7 @@ async function main() {
   await waitFor("typeof CinemaQuizVideo !== 'undefined' && quizzes.some(q=>q.title==='Video Engine Test')", 'reload catalog');
   assert.equal(await evaluate("(async()=>{const r=await CinemaQuizVideo.resolveSource(quizzes.find(q=>q.title==='Video Engine Test').questions[0].video.source);const ok=r.url.startsWith('blob:');r.release(r.url);return ok})()"), true);
   await evaluate("window.videoFixture=structuredClone(quizzes.find(q=>q.title==='Video Engine Test')); window.legacyFixture=sampleQuiz();");
+  await require('./editor-workspace.cjs')({ evaluate, waitFor, cdp, getDrag: () => interceptedDrag, profile, fs });
   for (const mode of ['A', 'B', 'C', 'D']) {
     await evaluate(`(async()=>{
       detachRoom(); const quiz=structuredClone(window.videoFixture);quiz.questions[0].video.mode='${mode}';
@@ -264,7 +274,8 @@ async function main() {
   await waitFor("roomPublic.status==='finished' && document.querySelector('.projector-question').textContent.includes('Итоговая таблица')", 'completion shows results');
   // Autoplay is saved in the editor and starts only the question, never the preview/answer/preload.
   await evaluate("detachRoom();setView('home');startEdit(window.videoFixture.id);document.querySelector('[data-video-setting=autoplay]').checked=true;window.autoplayQuiz=readEditor();window.autoplayQuiz.questions[0].video.volume=0;window.autoplayQuiz.questions[0].video.end=1.8;saveQuiz()");
-  await waitFor("view==='home' && quizzes.find(q=>q.id===window.videoFixture.id).questions[0].video.autoplay===true", 'autoplay saved');
+  await waitFor("view==='editor' && quizzes.find(q=>q.id===window.videoFixture.id).questions[0].video.autoplay===true", 'autoplay saved');
+  await evaluate("document.querySelector('[data-editor-command=close]').click()");
   await evaluate("playStart(window.autoplayQuiz.id,window.autoplayQuiz)");
   await waitFor("document.querySelector('.video-stage video')?.currentTime>0.3 && !document.querySelector('.video-stage video').paused", 'automatic video start');
   await evaluate("window.autoplayNode=document.querySelector('.video-stage video');document.querySelector('[data-video-command=pause]').click();render()");

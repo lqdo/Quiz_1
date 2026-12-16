@@ -80,23 +80,174 @@ document.addEventListener('click', event => {
   refreshCoverPreview();
 });
 
-function editorHtml(){const q=editing;return `<button class="back-link" data-action="home">← Все викторины</button><div class="editor-head"><div><div class="eyebrow">КОНСТРУКТОР</div><h1 class="page-title">${q.id?'Редактирование':'Новая викторина'}</h1></div><button class="button primary" data-action="save-quiz">Сохранить викторину</button></div><div class="editor-layout"><div><section class="panel"><h2 class="panel-title">Основная информация</h2><div class="field"><label for="quiz-title">Название викторины</label><input id="quiz-title" value="${esc(q.title)}" placeholder="Например, Большая киновикторина" maxlength="80"></div><div class="field"><label for="quiz-desc">Краткое описание</label><textarea id="quiz-desc" placeholder="О чём ваша игра?">${esc(q.description||'')}</textarea></div><div class="two-col"><div class="field"><label for="quiz-category">Тема</label><select id="quiz-category">${['Общие знания','Кино','Музыка','История','География','Наука','Развлечения','Другое'].map(x=>`<option ${q.category===x?'selected':''}>${x}</option>`).join('')}</select></div><div class="field"><label for="quiz-icon">Эмодзи обложки</label><input id="quiz-icon" value="${esc(q.icon||defaultQuizIcon)}" maxlength="4"></div></div>${coverEditorHtml()}</section><section class="panel" style="margin-top:15px"><div class="section-heading"><h2>Вопросы <span style="color:#898c9f">(${q.questions.length})</span></h2><small>Вариант ответа с отметкой — правильный</small></div><div id="questions">${q.questions.map((question,i)=>questionHtml(question,i)).join('')}</div><button class="button secondary" data-action="add-question">＋ Добавить вопрос</button></section></div><aside class="panel sticky-side"><h2 class="panel-title">Настройки игры</h2><div class="switch-row"><span>Перемешать вопросы</span><input id="shuffle" class="switch" type="checkbox" ${q.shuffle?'checked':''}></div><div class="switch-row"><span>Показывать объяснение</span><input id="show-explanation" class="switch" type="checkbox" ${q.showExplanation!==false?'checked':''}></div><p class="tip" style="margin-top:15px">Викторина сохраняется в этом браузере. Экспортируйте файл, чтобы перенести её на другой компьютер.</p><button class="button ghost" style="width:100%;margin-top:12px" data-action="export-one">Экспортировать .json</button></aside></div>`}
-function questionHtml(q,i){return `<div class="question-item" data-q-index="${i}"><div class="question-top"><span class="question-label">ВОПРОС ${i+1}</span><button class="question-remove" title="Удалить вопрос" data-action="remove-question" data-index="${i}">Удалить ×</button></div><div class="field"><input data-q-text="${i}" value="${esc(q.text)}" placeholder="Введите текст вопроса"></div><div class="field"><label>Варианты ответа <span style="color:#818496;font-weight:400">— отметьте правильный</span></label><div class="option-list">${q.options.map((o,j)=>`<div class="option-row"><input type="radio" name="correct-${i}" data-correct="${i}" value="${j}" ${q.correct===j?'checked':''} aria-label="Правильный ответ"><input type="text" data-option="${i}-${j}" value="${esc(o)}" placeholder="Вариант ${j+1}"><button class="question-remove" data-action="remove-option" data-q="${i}" data-o="${j}" title="Удалить">×</button></div>`).join('')}</div><button class="add-option" data-action="add-option" data-index="${i}">＋ Добавить вариант ответа</button></div><div class="two-col"><div class="field"><label>Время на ответ (сек.)</label><input type="number" min="5" max="180" data-seconds="${i}" value="${q.seconds||20}"></div><div class="field"><label>Пояснение (необязательно)</label><input data-explanation="${i}" value="${esc(q.explanation||'')}" placeholder="Почему этот ответ верный?"></div></div></div>`}
-function readEditor(){const qs=[...document.querySelectorAll('.question-item')].map((el,i)=>{const text=el.querySelector(`[data-q-text="${i}"]`)?.value.trim()||'';const options=[...el.querySelectorAll(`[data-option^="${i}-"]`)].map(x=>x.value.trim());const correct=Number(el.querySelector(`[data-correct="${i}"]:checked`)?.value??0);return {text,options,correct,seconds:Number(el.querySelector(`[data-seconds="${i}"]`)?.value||20),explanation:el.querySelector(`[data-explanation="${i}"]`)?.value.trim()||''}});return {...(editing.coverImage ? {coverImage: editing.coverImage} : {}),id:editing.id||crypto.randomUUID(),title:document.getElementById('quiz-title').value.trim(),description:document.getElementById('quiz-desc').value.trim(),category:document.getElementById('quiz-category').value,icon:document.getElementById('quiz-icon').value.trim()||defaultQuizIcon,shuffle:document.getElementById('shuffle').checked,showExplanation:document.getElementById('show-explanation').checked,questions:qs,created:editing.created||Date.now()}}
-function startEdit(id=null){pendingCoverUpload=null;editing=id?structuredClone(quizzes.find(q=>q.id===id)): {id:'',title:'',description:'',category:'Общие знания',icon:defaultQuizIcon,questions:[{text:'',options:['','','',''],correct:0,seconds:20,explanation:''}],created:Date.now()};setView('editor')}
-async function saveQuiz(){const q=readEditor();if(!q.title){toast('Добавьте название викторины');return}if(!q.questions.length){toast('Добавьте хотя бы один вопрос');return}for(let i=0;i<q.questions.length;i++){if(!q.questions[i].text||q.questions[i].options.filter(Boolean).length<2){toast(`Заполните вопрос ${i+1} и добавьте минимум два ответа`);return}if(q.questions[i].options[q.questions[i].correct]===''){toast(`Отметьте заполненный правильный ответ в вопросе ${i+1}`);return}}
+let selectedQuestionIndex = 0, editorSection = 'questions', savedEditorSnapshot = '', editorDragIndex = null, editorSaving = false;
+function questionListHtml() {
+  return editing.questions.map((question, index) => `<div class="editor-question-row ${editorSection === 'questions' && index === selectedQuestionIndex ? 'is-selected' : ''}" data-editor-row="${index}">
+    <button type="button" class="question-drag-handle" draggable="true" data-editor-drag="${index}" aria-label="Переместить вопрос ${index + 1}" title="Перетащите вопрос выше или ниже. С клавиатуры — Alt + ↑ или ↓">✥</button>
+    <button type="button" class="question-select" data-editor-command="select" data-index="${index}" aria-current="${editorSection === 'questions' && index === selectedQuestionIndex ? 'true' : 'false'}"><span class="question-list-number">${index + 1}</span><span class="question-list-title">${esc(question.text || 'Новый вопрос')}</span>${question.type === 'video' ? '<span class="question-video-badge" title="Видеовопрос">▶</span>' : ''}</button>
+  </div>`).join('');
+}
+function editorHtml() {
+  const q = editing;
+  selectedQuestionIndex = Math.max(0, Math.min(selectedQuestionIndex, q.questions.length - 1));
+  const settings = `<section class="editor-settings"><h2 class="panel-title">Настройки викторины</h2><div class="field"><label for="quiz-title">Название викторины *</label><input id="quiz-title" type="text" value="${esc(q.title || '')}" placeholder="Введите название" required maxlength="80"></div><div class="field"><label for="quiz-desc">Краткое описание</label><textarea id="quiz-desc" placeholder="О чём ваша игра?">${esc(q.description || '')}</textarea></div>${coverEditorHtml()}
+    <div class="switch-row"><label for="shuffle">Перемешать вопросы</label><input id="shuffle" class="switch" type="checkbox" ${q.shuffle ? 'checked' : ''}></div>
+    <div class="switch-row"><label for="show-explanation">Показывать объяснение</label><input id="show-explanation" class="switch" type="checkbox" ${q.showExplanation !== false ? 'checked' : ''}></div>
+    <button class="button ghost" data-action="export-one">Экспортировать .json</button></section>`;
+  return `<div class="quiz-editor"><div class="editor-heading"><div class="eyebrow">КОНСТРУКТОР ВИКТОРИНЫ</div><h1 class="page-title">${esc(q.title || 'Новая викторина')}</h1></div>
+    <div class="quiz-editor-workspace"><aside class="editor-question-sidebar"><div class="editor-section-tabs"><button class="editor-section-tab ${editorSection === 'settings' ? 'active' : ''}" data-editor-command="settings" aria-pressed="${editorSection === 'settings'}">Настройки</button><button class="editor-section-tab ${editorSection === 'questions' ? 'active' : ''}" data-editor-command="questions" aria-pressed="${editorSection === 'questions'}">Вопросы <span>${q.questions.length}</span></button></div><div class="editor-question-list" aria-label="Список вопросов">${questionListHtml()}</div></aside>
+    <section class="editor-question-panel" aria-label="Редактирование выбранного вопроса">${editorSection === 'settings' ? settings : q.questions.length ? questionHtml(q.questions[selectedQuestionIndex], selectedQuestionIndex) : '<div class="editor-empty"><h2>Добавьте первый вопрос</h2><p>Он появится в списке слева.</p></div>'}</section></div>
+    <footer class="editor-footer"><button class="button ghost" data-editor-command="close">Закрыть</button><button class="button primary" data-action="save-quiz">Сохранить</button><button class="button secondary editor-add-question" data-action="add-question">＋ Добавить вопрос</button></footer></div>`;
+}
+function questionHtml(q,i){return `<div class="question-item" data-q-index="${i}"><div class="question-top"><span class="question-label">ВОПРОС ${i+1}</span><button class="question-remove" title="Удалить вопрос" data-action="remove-question" data-index="${i}">Удалить ×</button></div><div class="field question-text-field"><label>Текст вопроса<textarea data-q-text="${i}" placeholder="Введите текст вопроса" rows="4">${esc(q.text)}</textarea></label></div><div class="field"><label>Варианты ответа <span style="color:#818496;font-weight:400">— отметьте правильный</span></label><div class="option-list">${q.options.map((o,j)=>`<div class="option-row"><input type="radio" name="correct-${i}" data-correct="${i}" value="${j}" ${q.correct===j?'checked':''} aria-label="Правильный ответ"><input type="text" data-option="${i}-${j}" value="${esc(o)}" placeholder="Вариант ${j+1}"><button class="question-remove" data-action="remove-option" data-q="${i}" data-o="${j}" title="Удалить">×</button></div>`).join('')}</div><button class="add-option" data-action="add-option" data-index="${i}">＋ Добавить вариант ответа</button></div><div class="two-col"><div class="field"><label>Время на ответ (сек.)</label><input type="number" min="5" max="180" data-seconds="${i}" value="${q.seconds||20}"></div><div class="field"><label>Пояснение (необязательно)</label><input data-explanation="${i}" value="${esc(q.explanation||'')}" placeholder="Почему этот ответ верный?"></div></div></div>`}
+function readEditor() {
+  const questions = structuredClone(editing.questions);
+  document.querySelectorAll('.question-item').forEach(element => {
+    const index = Number(element.dataset.qIndex);
+    const options = [...element.querySelectorAll(`[data-option^="${index}-"]`)].map(input => input.value.trim());
+    questions[index] = { ...questions[index], text: element.querySelector(`[data-q-text="${index}"]`)?.value.trim() || '', options, correct: Number(element.querySelector(`[data-correct="${index}"]:checked`)?.value ?? 0), seconds: Number(element.querySelector(`[data-seconds="${index}"]`)?.value || 20), explanation: element.querySelector(`[data-explanation="${index}"]`)?.value.trim() || '' };
+  });
+  return { ...editing, id: editing.id || crypto.randomUUID(), title: (document.getElementById('quiz-title')?.value ?? editing.title ?? '').trim(), description: document.getElementById('quiz-desc')?.value.trim() ?? editing.description ?? '', category: editing.category || 'Общие знания', icon: editing.icon || defaultQuizIcon, shuffle: document.getElementById('shuffle')?.checked ?? editing.shuffle ?? false, showExplanation: document.getElementById('show-explanation')?.checked ?? (editing.showExplanation !== false), questions, created: editing.created || Date.now() };
+}
+function startEdit(id=null){pendingCoverUpload=null;selectedQuestionIndex=0;editorSection=id?'questions':'settings';editing=id?structuredClone(quizzes.find(q=>q.id===id)): {id:crypto.randomUUID(),title:'',description:'',category:'Общие знания',icon:defaultQuizIcon,questions:[{text:'',options:['','','',''],correct:0,seconds:20,explanation:''}],created:Date.now()};setView('editor');savedEditorSnapshot=JSON.stringify(readEditor())}
+function editorMediaBusy() {
+  if (editorSaving) { toast('Подождите, викторина сохраняется'); return true; }
+  if (pendingCoverUpload || document.querySelector('[data-image-file][data-processing="1"]') || window.CinemaQuizVideo?.isUploading()) { toast('Подождите, медиафайл ещё обрабатывается'); return true; }
+  return false;
+}
+function scrollSelectedEditorQuestion() {
+  const list = document.querySelector('.editor-question-list'), row = list?.querySelector('.is-selected');
+  if (!row) return;
+  const listBounds = list.getBoundingClientRect(), rowBounds = row.getBoundingClientRect();
+  if (rowBounds.top < listBounds.top) list.scrollTop -= listBounds.top - rowBounds.top;
+  else if (rowBounds.bottom > listBounds.bottom) list.scrollTop += rowBounds.bottom - listBounds.bottom;
+}
+document.addEventListener('click', event => {
+  if (view === 'editor' && event.target.closest('[data-action="add-option"], [data-action="remove-option"]') && editorMediaBusy()) { event.preventDefault(); event.stopImmediatePropagation(); }
+}, true);
+document.addEventListener('change', event => {
+  if (view !== 'editor' || !event.target.matches('[data-video-type]') || !editorMediaBusy()) return;
+  event.target.value = editing.questions[Number(event.target.dataset.videoType)]?.type === 'video' ? 'video' : 'text';
+  event.stopImmediatePropagation();
+}, true);
+function addEditorQuestion() {
+  if (editorMediaBusy()) return;
+  editing = readEditor();
+  editing.questions.push({ text: '', options: ['', '', '', ''], correct: 0, seconds: 20, explanation: '' });
+  selectedQuestionIndex = editing.questions.length - 1; editorSection = 'questions'; render();
+}
+function removeEditorQuestion(index) {
+  if (editorMediaBusy()) return;
+  editing = readEditor(); editing.questions.splice(index, 1);
+  if (selectedQuestionIndex > index) selectedQuestionIndex--;
+  selectedQuestionIndex = Math.max(0, Math.min(selectedQuestionIndex, editing.questions.length - 1)); render();
+}
+function moveEditorQuestion(from, to) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to < 0 || from >= editing.questions.length || to >= editing.questions.length || from === to || editorMediaBusy()) return;
+  const draft = readEditor(), selected = draft.questions[selectedQuestionIndex];
+  draft.questions.splice(to, 0, draft.questions.splice(from, 1)[0]);
+  selectedQuestionIndex = draft.questions.indexOf(selected); editing = draft; render();
+}
+document.addEventListener('click', event => {
+  const button = event.target.closest('[data-editor-command]');
+  if (!button || view !== 'editor' || editorMediaBusy()) return;
+  const command = button.dataset.editorCommand;
+  const draft = readEditor();
+  if (command === 'close') {
+    if (JSON.stringify(draft) !== savedEditorSnapshot && !confirm('Есть несохранённые изменения. Закрыть редактор без сохранения?')) return;
+    setView('home'); return;
+  }
+  editing = draft;
+  if (command === 'select') selectedQuestionIndex = Number(button.dataset.index);
+  editorSection = command === 'settings' ? 'settings' : 'questions'; render();
+});
+document.addEventListener('input', event => {
+  if (!event.target.matches('[data-q-text]')) return;
+  const index = Number(event.target.dataset.qText), label = document.querySelector(`[data-editor-row="${index}"] .question-list-title`);
+  if (label) label.textContent = event.target.value.trim() || 'Новый вопрос';
+});
+document.addEventListener('dragstart', event => {
+  const handle = event.target.closest('[data-editor-drag]');
+  if (!handle) return;
+  if (editorMediaBusy()) { event.preventDefault(); return; }
+  editorDragIndex = Number(handle.dataset.editorDrag);
+  event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', String(editorDragIndex));
+});
+document.addEventListener('dragover', event => {
+  const row = event.target.closest('[data-editor-row]');
+  if (editorDragIndex === null || !row) return;
+  event.preventDefault(); event.dataTransfer.dropEffect = 'move';
+  editorTouchTarget(event);
+});
+document.addEventListener('drop', event => {
+  const row = event.target.closest('[data-editor-row]');
+  if (editorDragIndex === null || !row) return;
+  event.preventDefault(); const from = editorDragIndex; editorDragIndex = null;
+  moveEditorQuestion(from, Number(row.dataset.editorRow));
+});
+document.addEventListener('dragend', () => { editorDragIndex = null; document.querySelectorAll('.editor-question-row.drop-target').forEach(element => element.classList.remove('drop-target')); });
+function editorTouchTarget(event) {
+  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-editor-row]');
+  document.querySelectorAll('.editor-question-row.drop-target').forEach(element => element.classList.remove('drop-target'));
+  row?.classList.add('drop-target');
+  const list = row?.closest('.editor-question-list');
+  if (list) { const bounds = list.getBoundingClientRect(); if (event.clientY < bounds.top + 32) list.scrollTop -= 20; else if (event.clientY > bounds.bottom - 32) list.scrollTop += 20; }
+  return row;
+}
+document.addEventListener('pointerdown', event => {
+  const handle = event.target.closest('[data-editor-drag]');
+  if (event.pointerType !== 'touch' || !handle || editorMediaBusy()) return;
+  editorDragIndex = Number(handle.dataset.editorDrag); handle.setPointerCapture(event.pointerId);
+});
+document.addEventListener('pointermove', event => {
+  if (event.pointerType === 'touch' && editorDragIndex !== null) { event.preventDefault(); editorTouchTarget(event); }
+});
+document.addEventListener('pointerup', event => {
+  if (event.pointerType !== 'touch' || editorDragIndex === null) return;
+  const row = editorTouchTarget(event), from = editorDragIndex; editorDragIndex = null;
+  if (row) moveEditorQuestion(from, Number(row.dataset.editorRow));
+  document.querySelectorAll('.editor-question-row.drop-target').forEach(element => element.classList.remove('drop-target'));
+});
+document.addEventListener('pointercancel', event => { if (event.pointerType !== 'touch') return; editorDragIndex = null; document.querySelectorAll('.editor-question-row.drop-target').forEach(element => element.classList.remove('drop-target')); });
+document.addEventListener('keydown', event => {
+  const handle = event.target.closest('[data-editor-drag]');
+  if (!handle || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  event.preventDefault(); const from = Number(handle.dataset.editorDrag), to = from + (event.key === 'ArrowUp' ? -1 : 1);
+  moveEditorQuestion(from, to); document.querySelector(`[data-editor-drag="${to}"]`)?.focus();
+});
+async function saveQuiz() {
+  if (editorSaving) return;
+  const q = readEditor();
+  if (!q.title) {
+    editing = q;
+    if (editorSection !== 'settings') {
+      editorSection = 'settings';
+      render();
+    }
+    document.getElementById('quiz-title')?.focus();
+    toast('Добавьте название викторины');
+    return;
+  }
+  if(!q.questions.length){toast('Добавьте хотя бы один вопрос');return}for(let i=0;i<q.questions.length;i++){if(!q.questions[i].text||q.questions[i].options.filter(Boolean).length<2){toast(`Заполните вопрос ${i+1} и добавьте минимум два ответа`);return}if(q.questions[i].options[q.questions[i].correct]===''){toast(`Отметьте заполненный правильный ответ в вопросе ${i+1}`);return}}
   const button = document.querySelector('[data-action="save-quiz"]');
   if (button?.disabled) return;
   if (button) button.disabled = true;
+  editorSaving = true;
   try {
     await save(q);
-    if (!button || button.isConnected) setView('home');
+    if (!button || button.isConnected) {
+      editing = q;
+      savedEditorSnapshot = JSON.stringify(q);
+      const heading = document.querySelector('.editor-heading .page-title');
+      if (heading) heading.textContent = q.title;
+    }
     toast('Викторина сохранена');
   } catch (error) {
     console.error(error);
     const tooLarge = error.name === 'QuotaExceededError' || /too large|maximum.*size|exceed.*size|longer than/i.test(error.message || '');
     toast(tooLarge ? 'Недостаточно места для викторины. Уменьшите одно из изображений.' : 'Не удалось сохранить викторину. Попробуйте ещё раз.');
   } finally {
+    editorSaving = false;
     if (button) button.disabled = false;
   }
 }
@@ -121,7 +272,7 @@ function closeModal() {
 function confirmDeleteQuiz(id){const quiz=quizzes.find(item=>item.id===id);if(!quiz){toast('Эта викторина не найдена');return}openModal(`<h2>Удалить викторину?</h2><p>Викторина «${esc(quiz.title)}» будет удалена из списка. Это действие нельзя отменить.</p><div class="modal-actions"><button class="button ghost" data-action="close-modal">Отмена</button><button class="button danger" data-action="confirm-delete-quiz" data-id="${esc(id)}">Удалить</button></div>`)}
 function deleteQuiz(id){const index=quizzes.findIndex(item=>item.id===id);if(index<0){closeModal();toast('Эта викторина не найдена');return}quizzes.splice(index,1);localStorage.setItem(STORE,JSON.stringify(quizzes));closeModal();render();toast('Викторина удалена')}
 function toast(s){const t=document.getElementById('toast');t.textContent=s;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2300)}
-document.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;const id=el.dataset.id;if(a==='home')setView('home');if(a==='new')startEdit();if(a==='edit')startEdit(id);if(a==='play')playStart(id);if(a==='share')shareQuiz(id);if(a==='delete-quiz')confirmDeleteQuiz(id);if(a==='confirm-delete-quiz'){el.disabled=true;deleteQuiz(id)}if(a==='copy-link'){const input=document.getElementById('share-link');if(input)navigator.clipboard?.writeText(input.value).then(()=>toast('Ссылка скопирована')).catch(()=>{input.select();document.execCommand('copy');toast('Ссылка скопирована')})}if(a==='download-qr'){const canvas=document.querySelector('#qr-stage canvas'),img=document.querySelector('#qr-stage img');const src=canvas?.toDataURL('image/png')||img?.src;if(src){const link=document.createElement('a');link.href=src;link.download='qr-viktorina.png';link.click()}else toast('QR-код пока не готов')}if(a==='save-quiz')saveQuiz();if(a==='add-question'){const q=readEditor();q.questions.push({text:'',options:['','','',''],correct:0,seconds:20,explanation:''});editing=q;setView('editor')}if(a==='remove-question'){const q=readEditor();q.questions.splice(Number(el.dataset.index),1);editing=q;setView('editor')}if(a==='add-option'){const q=readEditor();q.questions[Number(el.dataset.index)].options.push('');editing=q;setView('editor')}if(a==='remove-option'){const q=readEditor();const qi=Number(el.dataset.q),oi=Number(el.dataset.o);if(q.questions[qi].options.length<=2){toast('Нужно оставить хотя бы два ответа');return}q.questions[qi].options.splice(oi,1);if(q.questions[qi].correct===oi)q.questions[qi].correct=0;else if(q.questions[qi].correct>oi)q.questions[qi].correct--;editing=q;setView('editor')}if(a==='next'){gameIndex++;answered=false;render()}if(a==='answer')answer(Number(el.dataset.index));if(a==='replay')playStart(id);if(a==='join')setView('join');if(a==='menu')document.getElementById('sidebar').classList.toggle('open');if(a==='close-modal')closeModal();if(a==='export-one')exportQuiz(readEditor());if(a==='export-all')exportAll();if(a==='import')document.getElementById('import-file').click();if(a==='join-game')toast('Сетевые комнаты подключаются после настройки облака')});
+document.addEventListener('click',e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;const id=el.dataset.id;if(a==='home')setView('home');if(a==='new')startEdit();if(a==='edit')startEdit(id);if(a==='play')playStart(id);if(a==='share')shareQuiz(id);if(a==='delete-quiz')confirmDeleteQuiz(id);if(a==='confirm-delete-quiz'){el.disabled=true;deleteQuiz(id)}if(a==='copy-link'){const input=document.getElementById('share-link');if(input)navigator.clipboard?.writeText(input.value).then(()=>toast('Ссылка скопирована')).catch(()=>{input.select();document.execCommand('copy');toast('Ссылка скопирована')})}if(a==='download-qr'){const canvas=document.querySelector('#qr-stage canvas'),img=document.querySelector('#qr-stage img');const src=canvas?.toDataURL('image/png')||img?.src;if(src){const link=document.createElement('a');link.href=src;link.download='qr-viktorina.png';link.click()}else toast('QR-код пока не готов')}if(a==='save-quiz')saveQuiz();if(a==='add-question')addEditorQuestion();if(a==='remove-question')removeEditorQuestion(Number(el.dataset.index));if(a==='add-option'){const q=readEditor();q.questions[Number(el.dataset.index)].options.push('');editing=q;setView('editor')}if(a==='remove-option'){const q=readEditor();const qi=Number(el.dataset.q),oi=Number(el.dataset.o);if(q.questions[qi].options.length<=2){toast('Нужно оставить хотя бы два ответа');return}q.questions[qi].options.splice(oi,1);if(q.questions[qi].correct===oi)q.questions[qi].correct=0;else if(q.questions[qi].correct>oi)q.questions[qi].correct--;editing=q;setView('editor')}if(a==='next'){gameIndex++;answered=false;render()}if(a==='answer')answer(Number(el.dataset.index));if(a==='replay')playStart(id);if(a==='join')setView('join');if(a==='menu')document.getElementById('sidebar').classList.toggle('open');if(a==='close-modal')closeModal();if(a==='export-one')exportQuiz(readEditor());if(a==='export-all')exportAll();if(a==='import')document.getElementById('import-file').click();if(a==='join-game')toast('Сетевые комнаты подключаются после настройки облака')});
 document.addEventListener('change',e=>{if(e.target.id==='import-file')importFile(e.target.files[0])});
 function exportQuiz(q){download(`${slug(q.title)||'viktorina'}.json`,JSON.stringify(q,null,2),'application/json');toast('Файл викторины скачан')}
 function exportAll(){download('moi-viktoriny.json',JSON.stringify(quizzes,null,2),'application/json');toast('Экспорт готов')}
@@ -149,7 +300,7 @@ var firebaseApp=null,firebaseAuth=null,firebaseDb=null,firebaseStore=null,curren
 // The display uses the host's monotonic clock. Firestore enforces the voting deadline.
 const hostClockOrigin = Date.now() - performance.now();
 
-function render(){const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor')root.innerHTML=editorHtml();if(view==='play')root.innerHTML=playHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host'){const screen=document.querySelector('.live-projector');if(screen&&document.fullscreenElement===screen){const template=document.createElement('template');template.innerHTML=hostHtml();const nextScreen=template.content.querySelector('.live-projector');screen.className=nextScreen.className;delete screen.dataset.videoLayout;screen.replaceChildren(...nextScreen.childNodes)}else root.innerHTML=hostHtml();}if(view==='player')root.innerHTML=playerHtml();if(view==='settings')root.innerHTML=settingsHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock()}
+function render(){const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor'){root.innerHTML=editorHtml();scrollSelectedEditorQuestion();}if(view==='play')root.innerHTML=playHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host'){const screen=document.querySelector('.live-projector');if(screen&&document.fullscreenElement===screen){const template=document.createElement('template');template.innerHTML=hostHtml();const nextScreen=template.content.querySelector('.live-projector');screen.className=nextScreen.className;delete screen.dataset.videoLayout;screen.replaceChildren(...nextScreen.childNodes)}else root.innerHTML=hostHtml();}if(view==='player')root.innerHTML=playerHtml();if(view==='settings')root.innerHTML=settingsHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock()}
 function setView(v){view=v;document.getElementById('crumb-current').textContent=({home:'Мои викторины',editor:'Редактор викторины',play:'Одиночная игра',join:'Подключиться к игре',host:'Экран ведущего',player:'Игра на телефоне',settings:'Настройки подключения'})[v]||'Мои викторины';render()}
 function quizCard(q,i){return `<article class="quiz-card"><button type="button" class="quiz-delete" data-action="delete-quiz" data-id="${q.id}" title="Удалить викторину" aria-label="Удалить викторину «${esc(q.title)}»">×</button><div class="quiz-cover ${colors[i%colors.length]}" data-action="play" data-id="${q.id}">${coverImageHtml(q, 'card-cover-image') || `<span class="cover-icon">${esc(q.icon||defaultQuizIcon)}</span>`}<span class="cover-tag">${esc(q.category||'Моя викторина')}</span></div><div class="quiz-card-body"><h3 class="quiz-title" title="${esc(q.title)}">${esc(q.title)}</h3><div class="quiz-meta"><span>${q.questions.length} вопросов</span><span>Создано ${new Date(q.created||Date.now()).toLocaleDateString('ru-RU')}</span></div><div class="card-bottom"><span class="card-status">● Готова к игре</span><div class="card-actions"><button class="mini-action" data-action="edit" data-id="${q.id}">Изменить</button><button class="mini-action" data-action="play" data-id="${q.id}">Играть отдельно</button><button class="mini-action" data-action="host-game" data-id="${q.id}">Запустить зал</button></div></div></div></article>`}
 function settingsHtml(){const raw=localStorage.getItem('kviz_firebase_config')||'';return `<button class="back-link" data-action="home">← Мои викторины</button><div class="eyebrow">НАСТРОЙКА ОДИН РАЗ</div><h1 class="page-title">Подключение онлайн-игр</h1><p class="subhead" style="margin-bottom:20px">Вставьте конфигурацию веб-приложения Firebase. Инструкция и правила базы есть в README.</p><div class="panel" style="max-width:760px"><div class="field"><label>Firebase Web App config (JSON)</label><textarea id="firebase-config" style="min-height:180px" placeholder='{"apiKey":"…","authDomain":"…","databaseURL":"https://…-default-rtdb…","projectId":"…","appId":"…"}'>${esc(raw)}</textarea></div><div class="editor-tools"><button class="button primary" data-action="save-firebase">Сохранить и подключить</button><button class="button ghost" data-action="show-firebase-help">Где взять настройки?</button></div><p class="tip" style="margin-top:14px">Публичный Firebase web config не является паролем. Защиту данных обеспечивают правила Realtime Database из инструкции.</p></div>`}
@@ -189,7 +340,7 @@ questionHtml=function(q,i){
  return html.replace('<div class="field"><label>Варианты ответа',field+'<div class="field"><label>Варианты ответа');
 };
 var readEditorBeforePhoto=readEditor;
-readEditor=function(){const q=readEditorBeforePhoto();q.questions.forEach((item,i)=>{item.image=document.querySelector('[data-q-image="'+i+'"]')?.value||''});return q};
+readEditor=function(){const q=readEditorBeforePhoto();document.querySelectorAll('.question-item').forEach(element=>{const i=Number(element.dataset.qIndex);q.questions[i].image=element.querySelector('[data-q-image="'+i+'"]')?.value||''});return q};
 async function compressQuizPhoto(file, targetLength = 180000, format = 'image/jpeg'){
  if(!file.type.startsWith('image/'))throw new Error('Выберите файл изображения.');
  const bitmap=await createImageBitmap(file);

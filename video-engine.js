@@ -62,7 +62,7 @@
     } finally { video.removeAttribute('src'); video.load(); URL.revokeObjectURL(url); }
   }
   window.CinemaQuizVideo = {
-    validate, resolveSource,
+    validate, resolveSource, isUploading: () => uploads > 0,
     registerProvider(name, provider) {
       if (!name || providers.has(name) || typeof provider?.resolve !== 'function') throw new Error('Некорректный видеопровайдер.');
       providers.set(name, provider);
@@ -84,13 +84,14 @@
       <div class="editor-tools"><button type="button" class="button secondary" data-video-command="preview" data-index="${i}">Предпросмотр фрагмента</button>${answer ? `<button type="button" class="button ghost" data-video-command="preview-answer" data-index="${i}">Предпросмотр ответа</button><button type="button" class="button ghost" data-video-command="remove-answer" data-index="${i}">Убрать видеоответ</button>` : ''}</div>
       <div class="video-preview" data-video-preview="${i}"></div><p class="tip">Видео хранится в этом браузере. На компьютере ведущего загрузите файлы заранее. JSON содержит только ссылки на локальные файлы.</p>
     </section>` : '';
-    return originalQuestionHtml(q, i).replace('<div class="field"><input data-q-text=', controls + fields + '<div class="field"><input data-q-text=');
+    return originalQuestionHtml(q, i).replace('<div class="field question-text-field">', controls + fields + '<div class="field question-text-field">');
   };
   const originalReadEditor = readEditor;
   readEditor = function() {
     const result = originalReadEditor();
-    document.querySelectorAll('.question-item').forEach((element, i) => {
-      if (element.querySelector('[data-video-type]')?.value !== 'video') return;
+    document.querySelectorAll('.question-item').forEach(element => {
+      const i = Number(element.dataset.qIndex);
+      if (element.querySelector('[data-video-type]')?.value !== 'video') { delete result.questions[i].type; delete result.questions[i].video; return; }
       const old = editing.questions[i]?.video || {};
       const field = name => element.querySelector(`[data-video-setting="${name}"]`);
       result.questions[i].type = 'video';
@@ -102,7 +103,10 @@
   const originalSaveQuiz = saveQuiz;
   saveQuiz = function() {
     if (uploads) { toast('Подождите, видео ещё сохраняется.'); return; }
-    try { readEditor().questions.forEach(validate); } catch (error) { toast(error.message); return; }
+    try {
+      const draft = readEditor();
+      if (draft.title) draft.questions.forEach(validate);
+    } catch (error) { toast(error.message); return; }
     return originalSaveQuiz();
   };
   document.addEventListener('change', async event => {

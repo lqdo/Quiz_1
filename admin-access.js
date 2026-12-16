@@ -68,25 +68,45 @@
       '<div class="public-actions"><button class="button primary" type="submit">Войти</button><button class="button ghost" type="button" onclick="setView(\'home\')">Назад</button></div></form>' +
       '<p class="tip">Учетные записи авторов создаёт администратор. Игрокам такой вход не нужен.</p></div>';
   }
-  function setBodyRole() {
-    document.body.classList.toggle('quiz-guest', !isEditor());
-    document.body.classList.toggle('quiz-root-admin', isRoot());
-    const profile = document.querySelector('.profile');
-    if (profile) {
-      profile.innerHTML = isEditor()
-        ? '<div class="avatar">' + (isRoot() ? 'А' : 'Р') + '</div><div><b>' + (isRoot() ? 'Администратор' : safeText(roleName)) + '</b><small>Доступ к викторинам</small></div>' + (isRoot() ? '<button class="admin-settings-button" title="Управление авторами" aria-label="Страница администратора" onclick="setView(\'admin\')">⚙</button>' : '') + '<button class="text-button profile-exit" onclick="adminLogout()">Выйти</button>'
-        : '<div class="avatar">Ц</div><div><b>Гость кинотеатра</b><small>Подключение к игре</small></div><button class="text-button" onclick="showAdminLogin()">Вход</button>';
+  const profile = document.getElementById('site-profile');
+  const profileMenu = profile.querySelector('.profile-menu');
+  const profileToggle = profile.querySelector('summary');
+  const profileAdmin = document.getElementById('profile-admin');
+  const themeControl = document.querySelector('.site-theme-control');
+  const profileLogin = document.querySelector('.profile-login');
+
+  function closeProfile(restoreFocus = false) {
+    if (!profile.open) return;
+    profile.open = false;
+    if (restoreFocus) profileToggle.focus();
+  }
+  document.addEventListener('click', event => {
+    if (!profile.contains(event.target)) closeProfile();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && profile.open) {
+      event.preventDefault();
+      closeProfile(true);
     }
-    const nav = document.querySelector('.nav');
-    if (nav) {
-      nav.querySelectorAll('.admin-data-nav').forEach(el => el.remove());
-      if (isEditor()) {
-        const tool = document.createElement('button');
-        tool.className = 'nav-item admin-data-nav';
-        tool.innerHTML = '<span class="nav-icon">⇩</span>Импорт / экспорт';
-        tool.onclick = () => window.openAdminDataTools();
-        nav.appendChild(tool);
-      }
+  });
+  profileAdmin.onclick = () => { closeProfile(true); window.setView('admin'); };
+  document.getElementById('profile-data').onclick = () => { closeProfile(true); window.openAdminDataTools(); };
+  document.getElementById('profile-logout').onclick = () => { closeProfile(true); window.adminLogout(); };
+
+  function setBodyRole() {
+    const signedIn = isEditor();
+    document.body.classList.toggle('quiz-guest', !signedIn);
+    profile.hidden = !signedIn;
+    profileLogin.hidden = signedIn;
+    profileAdmin.hidden = !isRoot();
+    profile.querySelector('.avatar').textContent = isRoot() ? 'А' : 'Р';
+    profileMenu.querySelector('b').textContent = isRoot() ? 'Администратор' : roleName;
+    profileMenu.querySelector('small').textContent = isRoot() ? 'Главный администратор' : 'Автор викторин';
+    if (signedIn) {
+      if (themeControl.parentElement !== profileMenu) profileMenu.insertBefore(themeControl, profileAdmin);
+    } else {
+      closeProfile();
+      if (themeControl.parentElement === profileMenu) profileLogin.before(themeControl);
     }
   }
   function permissionFields(data = {}) {
@@ -170,7 +190,6 @@
   window.render = function() {
     if (!booted) return;
     if (view === 'admin' && isRoot()) {
-      document.getElementById('crumb-current').textContent = 'Администратор';
       originalRender();
       document.getElementById('app').innerHTML = adminHtml();
       loadEditorAccounts(); return;
@@ -273,7 +292,7 @@
       form.reset();
     } catch (error) { showError(error, 'Не удалось войти.'); }
   };
-  window.showAdminLogin = function() { view = 'login'; document.getElementById('app').innerHTML = loginHtml(); };
+  window.showAdminLogin = function() { view = 'login'; updateSiteNavigation(); document.getElementById('app').innerHTML = loginHtml(); };
   window.adminLogout = async function() {
     try { await auth.signOut(); }
     catch (error) { showError(error, 'Не удалось выйти.'); }

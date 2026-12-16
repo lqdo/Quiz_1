@@ -230,19 +230,19 @@ async function main() {
   await evaluate("setView('home')");
   assert.equal(await evaluate("document.querySelectorAll('.stat-card').length"), 2);
   assert.equal(await evaluate("document.querySelector('.section-heading small')===null && !document.querySelector('[data-action=open-settings]')"), true);
-  assert.equal(await evaluate("document.querySelector('.admin-settings-button')===null"), true);
+  assert.equal(await evaluate("document.getElementById('profile-admin').hidden"), true);
   await evaluate("setView('admin')"); assert.equal(await evaluate('view'), 'home');
   await evaluate("detachRoom();CinemaQuizLocalTest.signIn({uid:'test-root',email:'admin@kvizarium-b6b9d.firebaseapp.com',isAnonymous:false})");
-  await waitFor("!!document.querySelector('.admin-settings-button')", 'root settings gear');
+  await waitFor("!document.getElementById('profile-admin').hidden", 'administrator profile action');
   assert.equal(await evaluate("document.querySelector('.manage-editors')===null"), true);
-  await evaluate("document.querySelector('.admin-settings-button').click()");
+  await evaluate("document.querySelector('#site-profile summary').click(); document.getElementById('profile-admin').click()");
   await waitFor("document.querySelector('.admin-page') && document.querySelector('.author-permissions-form')", 'separate administrator page');
   await evaluate(`{const form=document.querySelector('.admin-page form');form.elements.username.value='testauthor';form.elements.password.value='local-test-only';form.requestSubmit()}`);
   await waitFor("document.querySelectorAll('.author-permissions-form').length===2", 'create author');
   const authorUid = await evaluate("CinemaQuizLocalTest.db.collection('quizEditors').get().then(s=>s.docs.find(d=>d.data().username==='testauthor').id)");
   assert.equal(await evaluate(`CinemaQuizLocalTest.read('quizEditors/${authorUid}').editScope`), 'own');
   await evaluate(`CinemaQuizLocalTest.signIn({uid:'${authorUid}',email:'testauthor@cinemaquiz.test',isAnonymous:false})`);
-  await waitFor("view==='home' && !document.querySelector('.admin-settings-button')", 'author home');
+  await waitFor("view==='home' && document.getElementById('profile-admin').hidden", 'author home');
   assert.equal(await evaluate("(()=>{const id=window.videoFixture.id;return document.querySelector('[data-action=edit][data-id=\"'+id+'\"]').hidden})()"), true);
   await evaluate("startEdit(window.videoFixture.id)"); assert.equal(await evaluate('view'), 'home');
   assert.equal(await evaluate("save({...window.videoFixture,title:'Unauthorized'}).then(()=>false,()=>true)"), true);
@@ -253,7 +253,7 @@ async function main() {
   await evaluate("importFile(new File([JSON.stringify([{...window.ownQuiz,title:'Allowed change'},{...window.videoFixture,title:'Forbidden change'}])],'denied.json',{type:'application/json'}))");
   assert.equal(await evaluate("JSON.stringify(quizzes)===window.beforeImport && CinemaQuizLocalTest.metrics.writes===window.beforeWrites"), true);
   await evaluate(`CinemaQuizLocalTest.signIn({uid:'test-root',email:'admin@kvizarium-b6b9d.firebaseapp.com',isAnonymous:false})`);
-  await waitFor("!!document.querySelector('.admin-settings-button')", 'root returns');
+  await waitFor("!document.getElementById('profile-admin').hidden", 'root returns');
   await evaluate("setView('admin')");
   await waitFor(`document.querySelector('form[data-uid="${authorUid}"]')`, 'author permissions form');
   await evaluate(`{const form=document.querySelector('form[data-uid="${authorUid}"]');form.elements.editScope.value='selected';form.elements.editScope.dispatchEvent(new Event('change',{bubbles:true}));form.querySelector('[name=quizIds][value="'+window.videoFixture.id+'"]').checked=true;form.requestSubmit()}`);
@@ -266,7 +266,7 @@ async function main() {
   // A live permissions snapshot updates the UI without another login.
   await evaluate(`CinemaQuizLocalTest.db.collection('quizEditors').doc('${authorUid}').update({editScope:'all',quizIds:[]})`);
   await waitFor("!document.querySelector('[data-action=edit][data-id=author-own]').hidden && !document.querySelector('[data-action=new]').hidden", 'live permission update');
-  console.log('PASS administrator page/gear, author creation, own/all/selected controls, ownership, guarded import and live permission changes');
+  console.log('PASS administrator page/profile menu, author creation, own/all/selected controls, ownership, guarded import and live permission changes');
   // The final reveal has one completion action, followed by the results screen.
   await evaluate(`(async()=>{liveRoom={code:'final-test',uid:'${authorUid}',role:'host',quiz:window.legacyFixture};roomPublic={status:'reveal',idx:2,total:3,options:[],leaderboard:[],title:'Final'};await CinemaQuizLocalTest.db.collection('rooms').doc('final-test').set({hostUid:'${authorUid}',public:roomPublic});watchHostRoom();setView('host')})()`);
   assert.equal(await evaluate("document.querySelectorAll('[data-action=live-next]').length===1 && !document.querySelector('[data-action=live-finish]') && document.querySelector('[data-action=live-next]').textContent==='Завершить игру'"), true);

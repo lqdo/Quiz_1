@@ -4,6 +4,60 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="theme-color" content="#180f11" />
+  <script>
+    (() => {
+      const themeColors = { dark: '#180f11', light: '#f7f2ed' };
+      const storageKey = 'cinemaquiz-theme';
+      const validColor = (value, fallback) => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value) ? value : fallback;
+      function normalizeQuizTheme(value) {
+        const mode = value?.mode;
+        if (mode === 'custom') {
+          return { mode, accent: validColor(value.accent, '#8055a5'), background: validColor(value.background, '#d9c8ea') };
+        }
+        return { mode: mode === 'light' || mode === 'dark' ? mode : 'site' };
+      }
+
+      let siteTheme = 'dark';
+      let quizTheme = { mode: 'site' };
+      function applyTheme() {
+        const root = document.documentElement;
+        const { mode, accent, background } = quizTheme;
+        const theme = mode === 'site' ? siteTheme : mode === 'custom' ? 'light' : mode;
+        root.dataset.theme = theme;
+        if (mode === 'site') delete root.dataset.quizTheme;
+        else root.dataset.quizTheme = mode;
+        for (const [property, color] of [['--quiz-accent', accent], ['--quiz-background', background]]) {
+          if (color) root.style.setProperty(property, color);
+          else root.style.removeProperty(property);
+        }
+        document.querySelector('meta[name="theme-color"]').content = themeColors[theme];
+      }
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (Object.hasOwn(themeColors, saved)) siteTheme = saved;
+      } catch {}
+      window.CinemaQuizTheme = {
+        normalize: normalizeQuizTheme,
+        setQuiz(value) {
+          const next = normalizeQuizTheme(value);
+          if (next.mode === quizTheme.mode && next.accent === quizTheme.accent && next.background === quizTheme.background) return;
+          quizTheme = next;
+          applyTheme();
+        }
+      };
+      applyTheme();
+      document.addEventListener('DOMContentLoaded', () => {
+        const select = document.getElementById('site-theme');
+        select.value = siteTheme;
+        select.addEventListener('change', () => {
+          if (!Object.hasOwn(themeColors, select.value)) return;
+          siteTheme = select.value;
+          applyTheme();
+          try { localStorage.setItem(storageKey, siteTheme); } catch {}
+        });
+      });
+    })();
+  </script>
   <meta name="description" content="Кинотеатр «Центральный» приглашает играть в общие викторины в зале и на телефоне" />
   <title>Кинотеатр «Центральный» — викторины</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -40,7 +94,14 @@
       </div>
     </aside>
     <main class="main-area">
-      <header class="topbar"><button class="mobile-menu" data-action="menu">☰</button><div class="crumb">Кинотеатр «Центральный» <span>/</span> <b id="crumb-current">Мои викторины</b></div></header>
+      <header class="topbar"><button class="mobile-menu" data-action="menu">☰</button><div class="crumb">Кинотеатр «Центральный» <span>/</span> <b id="crumb-current">Мои викторины</b></div>
+        <label class="site-theme-control" for="site-theme"><span>Тема</span>
+          <select id="site-theme" aria-label="Тема сайта">
+            <option value="dark">Тёмная</option>
+            <option value="light">Светлая</option>
+          </select>
+        </label>
+      </header>
       <section id="app" class="content"></section>
     </main>
   </div>

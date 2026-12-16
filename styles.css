@@ -164,6 +164,12 @@
 .auth-form .quiz-permission-choice { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-weight: 400; }
 .auth-form .quiz-permission-choice input { width: auto; min-height: 0; margin: 0; accent-color: var(--purple); }
 .quiz-permission-list { max-height: 260px; overflow-y: auto; }
+.site-theme-control { display: flex; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; color: var(--muted); font-size: 12px; font-weight: 700; }
+.site-theme-control select { padding: 7px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); color: var(--text); color-scheme: dark; cursor: pointer; }
+.site-theme-control select:focus-visible { outline: 2px solid var(--yellow); outline-offset: 2px; }
+[data-quiz-theme] .site-theme-control { display: none; }
+@media (max-width: 480px) { .site-theme-control > span { display: none; } }
+
 /* Question workspace keeps the existing cinema colours and shared controls. */
 .content:has(.quiz-editor) { max-width: 1600px; padding: 24px 28px; }
 .quiz-editor { display: flex; flex-direction: column; height: calc(100dvh - 116px); min-height: 480px; }
@@ -198,6 +204,8 @@
 .editor-question-panel .video-editor { margin: 0; }
 .editor-settings, .editor-empty { padding: 24px; }
 .editor-settings > .button { margin-top: 20px; }
+.quiz-theme-colors[hidden] { display: none; }
+.quiz-theme-colors input[type="color"] { min-height: 42px; padding: 5px; cursor: pointer; }
 .editor-footer { display: flex; align-items: center; justify-content: center; gap: 12px; flex-shrink: 0; padding: 15px; background: var(--panel2); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 15px 15px; }
 .editor-add-question { margin-left: auto; }
 @media (max-width: 1050px) { .editor-question-panel .question-item { grid-template-columns: minmax(0, 1fr); padding: 18px; } .editor-question-panel .question-item > .question-text-field, .editor-question-panel .question-item > .image-question-field { grid-column: 1; } }
@@ -210,6 +218,56 @@
   .editor-footer { position: sticky; bottom: 0; z-index: 5; gap: 7px; padding: 10px 8px; }
   .editor-footer .button { font-size: 11px; padding: 10px 8px; }
 }
+
+/* Light palette for the existing components. Keep quiz artwork and video surfaces intact. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: color-mix(in srgb, var(--quiz-background, #f7f2ed) 22%, #f7f2ed);
+  --panel: #fffdfb;
+  --panel2: color-mix(in srgb, var(--quiz-background, #f1e6de) 24%, #f1e6de);
+  --line: #d9c9bf;
+  --text: #30211e;
+  --muted: #6d544d;
+  --purple: #a22d3d;
+  --purple2: color-mix(in srgb, var(--quiz-accent, #f5dce0) 16%, #f5dce0);
+  --yellow: #82501f;
+  --pink: #9b3042;
+  --light-input-border: #a9958a;
+  --light-positive: #265f40;
+  --light-positive-bg: #e2f1e7;
+  --light-negative-bg: #f9e5e8;
+}
+
+:root[data-quiz-theme="custom"] {
+  --purple: color-mix(in srgb, var(--quiz-accent) 44%, black);
+  --yellow: var(--purple);
+}
+
+[data-theme="light"] :is(.card-bottom, .switch-row, .leader-row) { border-color: var(--line); }
+[data-theme="light"] :is(.stat-card, .quiz-card, .panel, .play-card, .modal) { background: var(--panel); border-color: var(--line); }
+[data-theme="light"] :is(.brand-name b, .empty-state h3, .switch-row, .room-badge b) { color: var(--text); }
+[data-theme="light"] :is(.brand-name small, .nav-item, .subhead, .stat-card small, .section-heading small, .quiz-meta, .back-link, .tip, .field label, .question-remove, .result-card p, .modal p, .live-host-footer, .phone-brand span, .phone-panel > p, .waiting-dots, .image-limit-note, .image-preview-empty, .room-code-box p, .room-code-box small) { color: var(--muted); }
+[data-theme="light"] :is(.text-button, .add-option, .play-counter, .phone-counter, .question-label, .projector-timer, .waiting-dots span, #clock) { color: var(--purple); }
+[data-theme="light"] #clock { color: var(--purple) !important; }
+[data-theme="light"] :is(.nav-item:hover, .nav-item.active, .mini-action:hover, .mini-action:focus-visible, .editor-question-row.is-selected) { background: var(--purple2); color: var(--text); }
+[data-theme="light"] .connected-count { color: var(--purple) !important; }
+[data-theme="light"] :is(.button.secondary, .mini-action, .stat-icon, .feedback, .room-badge, .player-pills span, .leader-row, .projector-option b, .image-upload-label, .play-progress) { background: var(--panel2); color: var(--text); border-color: var(--line); }
+[data-theme="light"] :is(.button.ghost, .mobile-menu, .question-remove) { color: var(--text); border-color: var(--light-input-border); }
+[data-theme="light"] :is(.field input:not([type="radio"]):not([type="checkbox"]), .field textarea, .field select, .auth-form input, .admin-page select, .video-editor input:not([type="checkbox"]), .video-editor select, .answer-option, .phone-answer, .projector-option) { background: var(--panel); color: var(--text); border-color: var(--light-input-border); }
+[data-theme="light"] :is(.field input, .field textarea)::placeholder { color: var(--muted); }
+[data-theme="light"] :is(.answer-option:hover, .phone-answer:active, .image-upload-label:hover) { background: var(--purple2); border-color: var(--purple); }
+[data-theme="light"] :is(.answer-option.correct, .projector-option.is-correct, .phone-wait, .waiting-mark, .stat-card:nth-child(2) .stat-icon) { background: var(--light-positive-bg); color: var(--light-positive); border-color: #70a586; }
+[data-theme="light"] :is(.phone-wait small, .card-status) { color: var(--light-positive); }
+[data-theme="light"] .answer-option.wrong { background: var(--light-negative-bg); border-color: #b26b78; }
+[data-theme="light"] .projector-option.is-correct b { background: var(--light-positive); color: white; }
+[data-theme="light"] .live-projector { background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--quiz-background, #faebe3) 28%, #faebe3), var(--panel) 72%); }
+[data-theme="light"] .video-surface { color-scheme: dark; }
+[data-theme="light"] :is(.site-theme-control select, .auth-form) { color-scheme: light; }
+[data-theme="light"] .switch { background: #78665d; }
+[data-theme="light"] .switch:checked { background: var(--purple); }
+[data-theme="light"] :is(.empty-state, .q-image-preview img, .question-image) { background: var(--bg); border-color: var(--line); }
+[data-theme="light"] .empty-state { color: var(--muted); }
+[data-theme="light"] .toast { background: var(--text); color: var(--panel); }
 
 .live-leaderboard .leader-row {
   grid-template-columns: 3em minmax(0, 1fr) 4em 8em;

@@ -5,6 +5,17 @@
   const listeners = new Set(), channel = new BroadcastChannel('cinemaquiz-isolated-test');
   const metrics = { reads: 0, writes: 0 };
   const clone = value => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
+  const serverTimestamp = Object.freeze({ serverTimestamp: true });
+  const isMap = value => value != null && typeof value === 'object' && !Array.isArray(value);
+  function resolveWrite(data, existing, now) {
+    const result = { ...existing };
+    for (const [key, value] of Object.entries(data)) {
+      if (value === serverTimestamp) result[key] = { seconds: Math.floor(now / 1000), nanoseconds: (now % 1000) * 1000000 };
+      else if (isMap(value)) result[key] = resolveWrite(value, isMap(existing?.[key]) ? existing[key] : null, now);
+      else result[key] = clone(value);
+    }
+    return result;
+  }
   const read = key => JSON.parse(localStorage.getItem(prefix + key) || 'null');
   const snapshot = key => ({ id: key.split('/').pop(), exists: read(key) !== null, data: () => clone(read(key)) });
   function collectionSnapshot(key) {
@@ -29,7 +40,7 @@
     return {
       key, id: key.split('/').pop(), collection: name => collectionRef(key + '/' + name),
       async get() { metrics.reads++; return snapshot(key); },
-      async set(value, options) { write(key, value, options?.merge); },
+      async set(value, options) { write(key, resolveWrite(value, options?.merge ? read(key) : null, Date.now())); },
       async update(value) { if (!read(key)) throw new Error('Test document not found'); write(key, value, true); },
       async delete() { localStorage.removeItem(prefix + key); metrics.writes++; notify(key); channel.postMessage(key); },
       onSnapshot(fn) { const listener = { key, fn }; listeners.add(listener); queueMicrotask(() => fn(snapshot(key))); return () => listeners.delete(listener); }
@@ -69,6 +80,7 @@
     auth: () => ({ async createUserWithEmailAndPassword(email) { return { user: { uid: crypto.randomUUID(), email, async delete() {} } }; } }), async delete() {}
   } : app, auth: () => auth, firestore: () => db };
   firebase.auth.Auth = { Persistence: { LOCAL: 'LOCAL' } };
+  firebase.firestore.FieldValue = { serverTimestamp: () => serverTimestamp };
   window.firebase = firebase;
   window.CinemaQuizLocalTest = { db, metrics, read, write,
     signIn(next) { user = next; auth.currentUser = next; authListeners.forEach(fn => queueMicrotask(() => fn(next))); },

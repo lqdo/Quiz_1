@@ -48,6 +48,25 @@ service cloud.firestore {
     }
 
     match /rooms/{roomId} {
+      function votingDeadline(room) {
+        return room.get('votingStartedAt', null) == null
+          ? timestamp.value(room.deadline)
+          : room.votingStartedAt + duration.value(int(room.seconds * 1000 + 0.5), 'ms');
+      }
+      function validVotingWrite(before, after) {
+        let start = after.get('votingStartedAt', null);
+        let close = after.get('votingClosed', null);
+        let sameQuestion = before.status == 'question' && before.idx == after.get('idx', -1);
+        return (after.status != 'question' || (sameQuestion
+          ? start == before.get('votingStartedAt', null)
+            && after.seconds == before.seconds
+            && after.deadline == before.deadline
+          : (start == null || (start == request.time
+            && (after.seconds is int || after.seconds is float) && after.seconds > 0))
+            && close == null))
+          && (!sameQuestion || close != 'timer' || before.get('votingClosed', null) == 'timer'
+            || request.time >= votingDeadline(before));
+      }
       allow get: if signedIn();
       allow list: if false;
       allow create: if isQuizEditor()
@@ -56,7 +75,8 @@ service cloud.firestore {
         && request.resource.data.public.status == 'lobby';
       allow update: if isHost(roomId)
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['public'])
-        && request.resource.data.public.status in ['lobby', 'question', 'reveal', 'finished'];
+        && request.resource.data.public.status in ['lobby', 'question', 'reveal', 'finished']
+        && validVotingWrite(resource.data.public, request.resource.data.public);
       allow delete: if false;
 
       match /players/{uid} {
@@ -93,25 +113,27 @@ service cloud.firestore {
         function currentRoom() {
           return get(/databases/$(database)/documents/rooms/$(roomId)).data.public;
         }
-        function validCurrentAnswer(data) {
+        function validCurrentAnswer(data, room) {
+          let answer = data.byQuestion[room.questionKey];
           return data.keys().hasOnly(['byQuestion'])
-            && currentRoom().status == 'question'
-            && currentRoom().questionKey is string
-            && data.byQuestion.keys().hasAny([currentRoom().questionKey])
-            && data.byQuestion[currentRoom().questionKey].option is int
-            && data.byQuestion[currentRoom().questionKey].option >= 0
-            && data.byQuestion[currentRoom().questionKey].option < currentRoom().options.size()
-            && data.byQuestion[currentRoom().questionKey].at is int;
+            && room.status == 'question'
+            && room.get('votingClosed', null) == null
+            && request.time < votingDeadline(room)
+            && answer.keys().hasOnly(['option', 'at'])
+            && answer.option is int
+            && answer.option >= 0
+            && answer.option < room.options.size()
+            && answer.at == request.time;
         }
         allow get: if signedIn() && (request.auth.uid == uid || isHost(roomId));
         allow list: if isHost(roomId);
         allow create: if signedIn()
           && request.auth.uid == uid
-          && validCurrentAnswer(request.resource.data)
+          && validCurrentAnswer(request.resource.data, currentRoom())
           && request.resource.data.byQuestion.keys().hasOnly([currentRoom().questionKey]);
         allow update: if signedIn()
           && request.auth.uid == uid
-          && validCurrentAnswer(request.resource.data)
+          && validCurrentAnswer(request.resource.data, currentRoom())
           && !resource.data.byQuestion.keys().hasAny([currentRoom().questionKey])
           && request.resource.data.byQuestion.keys().hasAll(resource.data.byQuestion.keys())
           && request.resource.data.byQuestion.diff(resource.data.byQuestion).affectedKeys().hasOnly([currentRoom().questionKey]);

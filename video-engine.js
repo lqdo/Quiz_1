@@ -209,7 +209,7 @@
     // Explicitly clear flags when a legacy question follows a video question.
     Object.assign(data, { videoPhase: '', videoMode: '' });
     if (!isVideo(question)) return data;
-    return { ...data, status: 'lobby', deadline: null, videoPhase: 'watching', videoMode: question.video.mode, question: question.video.mode === 'D' ? '' : data.question, options: [], image: '' };
+    return { ...data, status: 'lobby', deadline: null, votingStartedAt: null, videoPhase: 'watching', videoMode: question.video.mode, question: question.video.mode === 'D' ? '' : data.question, options: [], image: '' };
   };
   const originalCreateRoom = createLiveRoom;
   createLiveRoom = async function(id) {

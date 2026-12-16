@@ -164,3 +164,15 @@
 .auth-form .quiz-permission-choice { display: flex; align-items: center; gap: 9px; padding: 6px 0; font-weight: 400; }
 .auth-form .quiz-permission-choice input { width: auto; min-height: 0; margin: 0; accent-color: var(--purple); }
 .quiz-permission-list { max-height: 260px; overflow-y: auto; }
+.live-leaderboard .leader-row {
+  grid-template-columns: 3em minmax(0, 1fr) 4em 8em;
+  gap: clamp(4px, 1vw, 12px);
+}
+.live-leaderboard .leader-row > b { overflow-wrap: anywhere; }
+.live-leaderboard .leader-row > :nth-child(n+3) { text-align: right; white-space: nowrap; }
+.live-leaderboard .leader-header { color: var(--muted); font-weight: 700; }
+.leader-time { font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) {
+  .live-leaderboard .leader-row { grid-template-columns: 2.8em minmax(0, 1fr) 3.2em 6.5em; padding-inline: 8px; }
+  .live-leaderboard .leader-header, .leader-time { font-size: 12px; }
+}

@@ -31,26 +31,32 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
     const layout = await evaluate(`(() => {
     const stage = document.querySelector('.cinema-stage'), footer = stage.querySelector('.cinema-controls');
     const bounds = stage.getBoundingClientRect(), controls = footer.getBoundingClientRect();
+    const controlsHidden = getComputedStyle(footer).display === 'none';
+    const contentBottom = controlsHidden ? bounds.bottom : controls.top;
     const content = stage.querySelector('.cinema-lobby, .cinema-question');
     const items = [...content.querySelectorAll('h1,h2,img,li,#room-qr,.cinema-join-tip')];
     const outside = items.filter(item => {
         const rect = item.getBoundingClientRect();
-        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 || rect.bottom > controls.top + 1;
-    }).map(item => [item.tagName, item.getBoundingClientRect().bottom, controls.top]);
+        return rect.left < bounds.left - 1 || rect.right > bounds.right + 1 || rect.bottom > contentBottom + 1;
+    }).map(item => [item.tagName, item.getBoundingClientRect().bottom, contentBottom]);
     return { outside, width: stage.clientWidth, height: stage.clientHeight, scrollWidth: stage.scrollWidth,
-      scrollHeight: stage.scrollHeight, bottom: bounds.bottom, controls: controls.bottom };
+      scrollHeight: stage.scrollHeight, bottom: bounds.bottom, controls: controls.bottom,
+      controlsHidden, waiting: stage.classList.contains('cinema-waiting') };
   })()`);
     assert.ok(!layout.outside.length && layout.scrollWidth <= layout.width && layout.scrollHeight <= layout.height + 1 &&
-      layout.controls <= layout.bottom + 1, JSON.stringify(layout));
+      layout.controlsHidden !== layout.waiting && layout.controls <= layout.bottom + 1, JSON.stringify(layout));
   };
   for (const [width, height] of [[1920, 1080], [1280, 720]]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
     await evaluate(`(async () => {
       await firebaseDb.ref('rooms/516207/public').update({ status:'lobby', idx:-1 });
-      await document.querySelector('.cinema-stage').requestFullscreen();
+      document.querySelector('[data-action=fullscreen]').click();
     })()`);
     await waitFor("!!document.fullscreenElement && !!document.querySelector('.cinema-lobby')", 'fullscreen cinema lobby');
     await fits();
+    assert.deepEqual(await evaluate(`[...document.querySelectorAll('.cinema-controls button')]
+      .filter(button => button.getClientRects().length).map(button => button.dataset.action)`), ['live-start']);
+    assert.equal(await evaluate("getComputedStyle(document.querySelector('.cinema-seats')).backgroundSize"), '11% 100%');
     await screenshot('cinema-lobby-' + width);
     await evaluate("document.querySelector('[data-action=live-start]').click()");
     await waitFor("roomPublic.status === 'question' && !!document.querySelector('.cinema-timer-ring')", 'question without photo');
@@ -70,7 +76,8 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
     await screenshot('cinema-reveal-' + width);
     assert.equal(await evaluate("document.querySelectorAll('.cinema-options .is-correct').length"), 1);
     await evaluate("document.exitFullscreen()");
+    await waitFor("!document.fullscreenElement && getComputedStyle(document.querySelector('.cinema-controls')).display === 'flex'", 'host controls return after fullscreen');
   }
   await evaluate("delete window.QRCode; detachRoom(); setView('home')");
-  console.log('PASS cinema lobby, text and photo questions, reveal and visible host controls at 1920×1080 and 1280×720');
+  console.log('PASS cinema lobby, text and photo questions, reveal and fullscreen control visibility at 1920×1080 and 1280×720');
 };

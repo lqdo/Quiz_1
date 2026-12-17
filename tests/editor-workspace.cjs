@@ -70,6 +70,8 @@ module.exports = async function({ evaluate, waitFor, cdp, getDrag, profile, fs }
   await evaluate("document.querySelector('[data-editor-command=close]').click()");
   assert.equal(await evaluate('view'), 'home');
   await fs.writeFile(path.join(profile, 'quiz-catalog.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.catalog-table thead th')].map(cell => cell.textContent)"),
+    ['№', 'Викторина', 'Вопросов', 'Создана', 'Действия']);
   for (const width of [1280, 981, 561, 375, 320]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });

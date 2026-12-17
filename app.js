@@ -29,7 +29,7 @@ function homeHtml() {
     <div class="catalog-heading"><h1 class="page-title">Мои викторины</h1>
       <button class="button primary" data-action="new">＋ Создать викторину</button></div>
     ${quizzes.length ? `<div class="catalog-table-wrap"><table class="catalog-table">
-      <thead><tr><th scope="col">№</th><th scope="col">Викторина</th><th scope="col">Вопросов</th><th scope="col">Создана</th><th scope="col">Статус</th><th scope="col">Действия</th></tr></thead>
+      <thead><tr><th scope="col">№</th><th scope="col">Викторина</th><th scope="col">Вопросов</th><th scope="col">Создана</th><th scope="col">Действия</th></tr></thead>
       <tbody>${quizzes.map(quizRow).join('')}</tbody></table></div>` :
       '<p class="catalog-empty">Викторин пока нет.</p>'}
   </section>`;
@@ -477,26 +477,15 @@ function questionProblem(question) {
   return filled(question.options[question.correct]) ? '' : 'correct';
 }
 
-function quizIsReady(quiz) {
-  if (!quiz.title?.trim() || !quiz.questions?.length) return false;
-  return quiz.questions.every(question => {
-    if (questionProblem(question)) return false;
-    try { window.CinemaQuizVideo?.validate(question); return true; }
-    catch { return false; }
-  });
-}
-
 function quizRow(quiz, index) {
   const id = esc(quiz.id);
   const title = esc(quiz.title);
-  const ready = quizIsReady(quiz);
   const created = new Date(quiz.created || NaN);
   const date = Number.isFinite(created.getTime()) ? created.toLocaleDateString('ru-RU') : '—';
   return `<tr><td class="catalog-number"><span>${index + 1}</span></td>
     <th scope="row" class="catalog-name"><div>${coverImageHtml(quiz, 'catalog-thumbnail') || ' <span class="catalog-thumbnail catalog-fallback" aria-hidden="true">🎬</span>'}<span>${title}</span></div></th>
     <td class="catalog-count"><span class="catalog-mobile-label" aria-hidden="true">Вопросов </span>${quiz.questions.length}</td>
     <td class="catalog-date"><span class="catalog-mobile-label" aria-hidden="true">Создана </span>${date}</td>
-    <td class="catalog-status"><span class="${ready ? 'is-ready' : ''}">${ready ? 'Готова к игре' : 'Требует проверки'}</span></td>
     <td class="catalog-controls"><div class="card-actions">
       <button class="button secondary" data-action="edit" data-id="${id}">Изменить</button>
       <button class="button secondary" data-action="play" data-id="${id}">Играть отдельно</button>
@@ -635,8 +624,8 @@ function cinemaHostHtml(video = false) {
   const last = idx + 1 >= total;
   const controls = waiting
     ? `<button class="button primary" data-action="live-start" ${players ? '' : 'disabled'}>Начать викторину</button>`
-    : watching ? '' : revealed ? `<button class="button primary" data-action="live-next">${last ? 'Завершить игру' : 'Следующий вопрос →'}</button>
-      ${last ? '' : '<button class="button ghost" data-action="live-finish">Закончить игру</button>'}`
+    : watching ? '' : revealed ? (last ? '' : `<button class="button primary" data-action="live-next">Следующий вопрос →</button>
+      <button class="button ghost" data-action="live-finish">Закончить игру</button>`)
       : '<button class="button primary" data-action="live-reveal">Показать ответы</button>';
   const toolbar = `<div class="cinema-controls">${controls}
     <button class="button ghost" data-action="fullscreen">На весь экран</button>
@@ -653,9 +642,9 @@ function cinemaHostHtml(video = false) {
   const media = video ? '<div class="cinema-video-slot"></div>' :
     roomPublic.image ? `<figure class="cinema-question-image"><img src="${esc(roomPublic.image)}" alt="Фото к вопросу"></figure>` : '';
   const count = Object.values(roomAnswers).filter(answers => answers?.[idx] != null).length;
-  const timer = status !== 'question' || roomPublic.votingClosed ? '' : `<div class="cinema-timer" aria-label="Оставшееся время">
+  const timer = status !== 'question' || roomPublic.votingClosed ? '' : `<div class="cinema-timer" aria-label="Оставшееся время в секундах">
     <svg viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="46"/><circle class="cinema-timer-ring" cx="52" cy="52" r="46" pathLength="100"/></svg>
-    <span id="host-timer">—</span><small>секунд</small></div>`;
+    <span id="host-timer">—</span></div>`;
   const question = `<header class="cinema-meta"><span class="cinema-chip">Вопрос <strong>${idx + 1}</strong> из ${total}</span>
     ${watching ? '' : `<span class="cinema-chip" id="cinema-answer-count">Ответили: <strong>${count}</strong> из ${players}</span>`}${timer}</header>
     <div class="cinema-question ${media ? 'has-photo' : ''} ${revealed ? 'is-revealed' : ''}" style="--option-rows:${media ? options.length : Math.ceil(options.length / 2)}">${media}
@@ -674,9 +663,42 @@ function hostHtml() {
   return liveRoom && (status === 'lobby' && roomPublic.idx < 0 ||
     !isVideo && ['question', 'reveal'].includes(status)) ? cinemaHostHtml() : legacyHostHtml();
 }
+const finalRevealDuration = 6000;
+let finalReveal = null;
 function startHostClock() {
   if (liveClock) clearInterval(liveClock);
+  const lastReveal = view === 'host' && liveRoom && roomPublic?.status === 'reveal' &&
+    roomPublic.idx + 1 >= liveRoom.quiz.questions.length;
+  if (!lastReveal) finalReveal = null;
   if (view !== 'host' || !roomPublic) return;
+  if (lastReveal) {
+    const { code } = liveRoom, { idx } = roomPublic;
+    if (finalReveal?.code !== code || finalReveal.idx !== idx) {
+      finalReveal = { code, idx, nextAttempt: performance.now() + finalRevealDuration };
+    }
+    const reveal = finalReveal;
+    liveClock = setInterval(async () => {
+      if (finalReveal !== reveal || !roomIsReady() || reveal.pending || performance.now() < reveal.nextAttempt) return;
+      const video = document.querySelector('.cinema-video-round video');
+      if (video && !video.paused && !video.ended) return;
+      reveal.pending = true;
+      try {
+        const ref = firebaseDb.collection('rooms').doc(code);
+        await firebaseDb.runTransaction(async transaction => {
+          const current = (await transaction.get(ref)).data()?.public;
+          if (current?.status === 'reveal' && current.idx === idx) {
+            transaction.set(ref, { public: { ...current, status: 'finished' } }, { merge: true });
+          }
+        });
+      } catch (error) {
+        reveal.nextAttempt = performance.now() + 3000;
+        if (finalReveal === reveal && roomIsReady()) liveError(error);
+      } finally {
+        reveal.pending = false;
+      }
+    }, 500);
+    return;
+  }
   if (roomPublic.status === 'lobby') {
     const target = document.getElementById('room-qr');
     if (!target) return;
@@ -693,7 +715,7 @@ function startHostClock() {
     const label = document.getElementById('host-timer');
     if (label) {
       const ring = label.closest('.cinema-timer');
-      label.textContent = ring ? left : left + ' сек.';
+      label.textContent = left;
       if (ring) {
         ring.classList.toggle('is-low', left <= 5);
         const percent = Math.max(0, Math.min(100, remaining / ((roomPublic.seconds || 20) * 10)));
@@ -727,7 +749,7 @@ function mobileRoomHtml(state, body, footer = '') {
 function phoneQuestionMeta(showTimer = false) {
   return `<div class="phone-counter">
     <span>Вопрос <b>${roomPublic.idx + 1}</b> из ${roomPublic.total}</span>
-    ${showTimer ? '<span id="player-timer" aria-label="Оставшееся время">— сек.</span>' : ''}
+    ${showTimer ? '<span id="player-timer" aria-label="Оставшееся время в секундах">—</span>' : ''}
   </div>`;
 }
 
@@ -803,7 +825,7 @@ function joinHtml() {
 }
 document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='room-retry'){retryRoom();return}if(['live-start','live-reveal','live-next','live-finish','live-answer'].includes(a)&&!roomIsReady())return;if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await startLiveQuestion(0);if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer')await submitLiveAnswer(Number(el.dataset.option));if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
 /* Access bootstrap renders after Firebase restores the signed-in user. */
-function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question'||!roomIsReady())return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left+' сек.'};tick();liveClock=setInterval(tick,500)}
+function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question'||!roomIsReady())return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left};tick();liveClock=setInterval(tick,500)}
 document.addEventListener('click',e=>{const el=e.target.closest('[data-action="fullscreen"]');if(el){const target=document.querySelector('.live-projector');if(target?.requestFullscreen)target.requestFullscreen().catch(()=>toast('Не удалось включить полный экран'))}});
 
 var questionHtmlBeforePhoto=questionHtml;

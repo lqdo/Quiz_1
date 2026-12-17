@@ -73,11 +73,13 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
       const stage = document.fullscreenElement;
       const frame = stage.querySelector('.video-surface').getBoundingClientRect();
       const answers = stage.querySelector('.cinema-options').getBoundingClientRect();
-      const tools = stage.querySelector('.cinema-controls').getBoundingClientRect();
-      return { frameRight: frame.right, answersLeft: answers.left, answersBottom: answers.bottom, toolsTop: tools.top,
+      const toolsHidden = [...stage.querySelectorAll('.cinema-controls, .cinema-video-tools')]
+        .every(control => getComputedStyle(control).display === 'none');
+      return { frameRight: frame.right, answersLeft: answers.left, answersBottom: answers.bottom,
+        stageBottom: stage.getBoundingClientRect().bottom, toolsHidden,
         scrollHeight: stage.scrollHeight, height: stage.clientHeight, scrollWidth: stage.scrollWidth, width: stage.clientWidth };
     })()`);
-    assert.ok(layout.frameRight <= layout.answersLeft && layout.answersBottom <= layout.toolsTop &&
+    assert.ok(layout.frameRight <= layout.answersLeft && layout.answersBottom <= layout.stageBottom && layout.toolsHidden &&
       layout.scrollHeight <= layout.height + 1 && layout.scrollWidth <= layout.width, JSON.stringify(layout));
     if (index === 1) await screenshot('video-balance-1280');
     if (index === 3) {
@@ -86,6 +88,7 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
       await screenshot('video-reveal-1920');
     }
     await evaluate("document.exitFullscreen()");
+    await waitFor("!document.fullscreenElement && getComputedStyle(document.querySelector('.cinema-video-tools')).display !== 'none'", 'video controls return after fullscreen');
   }
   await evaluate("detachRoom(); setView('home')");
   console.log('PASS Cinema and Balance fullscreen, ratios 16:9 / 2.39:1 / 4:3 / 9:16, volume and retained video node');

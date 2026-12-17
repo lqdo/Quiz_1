@@ -88,6 +88,9 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
   await fit();
   await evaluate("document.querySelector('[data-action=live-start]').click()");
   await waitFor(all(index => `${state(index, 'question')} && ${doc(index)}.querySelector('.phone-question-image')`), 'ordinary questions and photos');
+  await waitFor(`/^\\d+$/.test(document.getElementById('host-timer')?.textContent) &&
+    !document.querySelector('.cinema-timer small') &&
+    ${all(index => `/^\\d+$/.test(${doc(index)}.getElementById('player-timer')?.textContent)`)}`, 'countdown displays numbers alone');
   await fit();
   await screenshot(2, 'question-390');
   await evaluate(`{
@@ -132,8 +135,7 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
   }
   await evaluate(`${phone(0)}.CinemaQuizLocalTest.setOffline(true)`);
   await waitFor(`${doc(0)}.querySelector('[data-room-status=room-unavailable]')`, 'phone loses connection before finish');
-  await evaluate("document.querySelector('[data-action=live-next]').click()");
-  await waitFor("document.querySelector('.cinema-final')", 'host finishes the mixed quiz');
+  await waitFor("document.querySelector('.cinema-final')", 'mixed quiz finishes automatically');
   await evaluate(`${phone(0)}.CinemaQuizLocalTest.setOffline(false)`);
   await waitFor(all(index => state(index, 'finished')), 'all phones reach the final after recovery');
   for (const index of sizes.keys()) {

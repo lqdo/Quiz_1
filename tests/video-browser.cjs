@@ -208,8 +208,7 @@ async function main() {
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Ответ принят')", 'answer on resumed question is confirmed');
       await waitFor("roomPublic.idx===2 && roomPublic.status==='reveal'", 'ordinary question auto-reveals at deadline');
       await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(true)");
-      await evaluate("document.querySelector('[data-action=live-next]').click()");
-      await waitFor("roomPublic.status==='finished'", 'host finishes after reveal');
+      await waitFor("roomPublic.status==='finished'", 'results open automatically after reveal');
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('[data-room-status=room-unavailable]')", 'phone stays offline during finish');
       await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false)");
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel h2')?.textContent==='Итоги игры' && document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'same final host and phone ranking');
@@ -308,10 +307,9 @@ async function main() {
   await evaluate(`CinemaQuizLocalTest.db.collection('quizEditors').doc('${authorUid}').update({editScope:'all',quizIds:[]})`);
   await waitFor("!document.querySelector('[data-action=edit][data-id=author-own]').hidden && !document.querySelector('[data-action=new]').hidden", 'live permission update');
   console.log('PASS administrator page/profile menu, author creation, own/all/selected controls, ownership, guarded import and live permission changes');
-  // The final reveal has one completion action, followed by the results screen.
+  // The final reveal remains visible briefly, then results open without an action.
   await evaluate(`(async()=>{liveRoom={code:'final-test',uid:'${authorUid}',role:'host',quiz:window.legacyFixture};roomPublic={status:'reveal',idx:2,total:3,options:[],leaderboard:[],title:'Final'};await CinemaQuizLocalTest.db.collection('rooms').doc('final-test').set({hostUid:'${authorUid}',public:roomPublic});watchHostRoom();setView('host')})()`);
-  assert.equal(await evaluate("document.querySelectorAll('[data-action=live-next]').length===1 && !document.querySelector('[data-action=live-finish]') && document.querySelector('[data-action=live-next]').textContent==='Завершить игру'"), true);
-  await evaluate("document.querySelector('[data-action=live-next]').click()");
+  assert.equal(await evaluate("!!document.querySelector('.cinema-question.is-revealed') && !document.querySelector('[data-action=live-next], [data-action=live-finish], .cinema-final')"), true);
   await waitFor("roomPublic.status==='finished' && document.querySelector('.cinema-final .final-title')?.textContent==='Итоги игры'", 'completion shows results');
   // Autoplay is saved in the editor and starts only the question, never the preview/answer/preload.
   await evaluate("detachRoom();setView('home');startEdit(window.videoFixture.id);document.querySelector('[data-video-setting=autoplay]').checked=true;window.autoplayQuiz=readEditor();window.autoplayQuiz.questions[0].video.volume=0;window.autoplayQuiz.questions[0].video.end=1.8;saveQuiz()");
@@ -322,7 +320,7 @@ async function main() {
   await evaluate("window.autoplayNode=document.querySelector('.video-stage video');document.querySelector('[data-video-command=pause]').click();render()");
   assert.equal(await evaluate("document.querySelector('.video-stage video')===window.autoplayNode && window.autoplayNode.paused"), true);
   await evaluate("setView('home')");
-  console.log('PASS single finish/results action and saved autoplay without replay on rerender');
+  console.log('PASS automatic final results and saved autoplay without replay on rerender');
   assert.ok(network.every(url => url.startsWith('http://127.0.0.1:') || url.startsWith('blob:') || url.startsWith('data:')));
   assert.deepEqual(errors, []);
   const screenshot = await cdp('Page.captureScreenshot', { format: 'png' });

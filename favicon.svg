@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="burgundy" x2="1" y2="1">
+      <stop stop-color="#b53849"/>
+      <stop offset="1" stop-color="#651829"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="13" fill="url(#burgundy)" stroke="#e7bd72" stroke-width="3"/>
+  <path fill="#fff0b8" d="M15 17h14v4h-4v22h13V21h-4v-4h14v4h-4v22h6v10h-5l-1-6H15v-4h4V21h-4z"/>
+</svg>

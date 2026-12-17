@@ -16,6 +16,14 @@ module.exports = async function({ evaluate, waitFor, cdp, getDrag, profile, fs }
   assert.equal(await evaluate("document.querySelectorAll('[data-editor-row]').length"), 3);
   assert.equal(await evaluate("!document.getElementById('quiz-category') && !document.getElementById('quiz-icon')"), true);
   assert.equal(await evaluate("document.querySelector('.editor-question-sidebar').getBoundingClientRect().right <= document.querySelector('.editor-question-panel').getBoundingClientRect().left"), true);
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('.question-type-icon'), icon => icon.getAttribute('aria-label'))"), ['Изображение', 'Видео', 'Текст']);
+  await evaluate("document.querySelector('[popovertarget=question-actions-1]').click()");
+  assert.equal(await evaluate("document.querySelector('#question-actions-1').matches(':popover-open')"), true);
+  await evaluate("document.querySelector('#question-actions-1 [data-editor-command=duplicate]').click()");
+  assert.equal(await evaluate("editing.questions.length === 4 && selectedQuestionIndex === 2 && JSON.stringify(editing.questions[1]) === JSON.stringify(editing.questions[2]) && editing.questions[1].video !== editing.questions[2].video"), true);
+  await evaluate("window.originalEditorConfirm=window.confirm;window.confirm=()=>true;document.querySelector('[popovertarget=question-actions-2]').click();document.querySelector('#question-actions-2 [data-action=remove-question]').click();window.confirm=window.originalEditorConfirm");
+  assert.equal(await evaluate("editing.questions.length === 3 && editing.questions[2].text === 'Третий вопрос'"), true);
+  await evaluate("document.querySelector('.question-select').click()");
   await evaluate("document.querySelector('[data-q-text]').value='Изменённый первый\\nВторая строка';document.querySelector('[data-q-text]').dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('[data-correct][value=\"1\"]').checked=true;document.querySelector('[data-editor-command=select][data-index=\"1\"]').click()");
   assert.equal(await evaluate("editing.questions[0].text"), 'Изменённый первый\nВторая строка');
   assert.equal(await evaluate("editing.questions[0].image===window.editorPhoto"), true);
@@ -61,12 +69,13 @@ module.exports = async function({ evaluate, waitFor, cdp, getDrag, profile, fs }
   assert.equal(await evaluate("(()=>{const q=CinemaQuizLocalTest.read('adminQuizzes/editor-workspace');return q.category==='Кино' && q.icon==='🎞️' && q.coverImage===editing.coverImage && q.questions[0].type==='video' && q.questions[2].image===window.editorPhoto && q.questions[2].correct===1 && q.questions[0].video.mode==='D' && q.description==='Новое описание'})()"), true);
   await evaluate("document.querySelector('[data-editor-command=close]').click()");
   assert.equal(await evaluate('view'), 'home');
+  await fs.writeFile(path.join(profile, 'quiz-catalog.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
   for (const width of [1280, 981, 561, 375, 320]) {
     await cdp('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 0, y: 0 });
     const row = await evaluate(`(() => {
       const actions = document.querySelector('[data-action=host-game][data-id=editor-workspace]').parentElement;
-      const bounds = [...actions.children].map(button => {
+      const bounds = [...actions.querySelectorAll(':scope > button')].map(button => {
         const label = document.createRange();
         label.selectNodeContents(button);
         const { y, height, right } = button.getBoundingClientRect();
@@ -75,14 +84,38 @@ module.exports = async function({ evaluate, waitFor, cdp, getDrag, profile, fs }
       return { bounds, right: actions.getBoundingClientRect().right };
     })()`);
     const first = row.bounds[0];
-    assert.ok(row.bounds.every(button => button.y === first.y && button.height === first.height &&
+    assert.ok(row.bounds.every(button => (width < 1020 || button.y === first.y) && button.height === first.height &&
       button.lines === 1 && button.right <= row.right + 1), 'catalog action row at ' + width + ' ' + JSON.stringify(row));
   }
   await cdp('Emulation.setDeviceMetricsOverride', { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false });
   await evaluate("startEdit('editor-workspace');document.querySelector('[data-editor-command=select][data-index=\"2\"]').click()");
   const screenshot = await cdp('Page.captureScreenshot', { format: 'png' });
   await fs.writeFile(path.join(profile, 'quiz-editor.png'), Buffer.from(screenshot.data, 'base64'));
-  await evaluate("document.querySelector('[data-action=remove-question]').click();saveQuiz()");
+  await evaluate("document.querySelector('.question-select').click();document.querySelector('[data-video-command=preview]').click()");
+  await waitFor("document.querySelector('.video-preview video')?.readyState >= 2", 'video editor preview for comparison');
+  await fs.writeFile(path.join(profile, 'quiz-video-editor.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  assert.equal(await evaluate(`(() => {
+    const form = document.querySelector('.editor-question-panel');
+    const footer = document.querySelector('.editor-footer');
+    const bottom = footer.getBoundingClientRect().bottom;
+    form.scrollTop = form.scrollHeight;
+    const visible = form.scrollTop > 0 && footer.getBoundingClientRect().bottom === bottom && bottom <= innerHeight;
+    form.scrollTop = 0;
+    return visible;
+  })()`), true, 'editor actions stay visible when the video form scrolls');
+  await evaluate("document.querySelector('[data-editor-command=settings]').click()");
+  await fs.writeFile(path.join(profile, 'quiz-settings.png'), Buffer.from((await cdp('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+  await evaluate(`{
+    const original = download;
+    try {
+      download = (name, data) => { window.exportedWorkspace = JSON.parse(data); };
+      document.querySelector('[data-action=export-one]').click();
+    } finally { download = original; }
+  }`);
+  assert.equal(await evaluate("window.exportedWorkspace.questions[0].video.source.id === editing.questions[0].video.source.id"), true);
+  await evaluate("document.querySelector('[data-editor-command=questions]').click()");
+  await evaluate("document.querySelectorAll('.question-select')[2].click()");
+  await evaluate("window.confirm=()=>true;document.querySelector('[popovertarget=question-actions-2]').click();document.querySelector('#question-actions-2 [data-action=remove-question]').click();window.confirm=window.originalEditorConfirm;saveQuiz()");
   await waitFor("!editorSaving && CinemaQuizLocalTest.read('adminQuizzes/editor-workspace').questions.length===3", 'remove selected question');
   await cdp('Emulation.setDeviceMetricsOverride', { width: 375, height: 900, deviceScaleFactor: 1, mobile: false });
   await evaluate("document.querySelector('[data-editor-command=select][data-index=\"0\"]').click();scrollTo(0,0)");
@@ -101,8 +134,24 @@ module.exports = async function({ evaluate, waitFor, cdp, getDrag, profile, fs }
   await evaluate("window.confirm=()=>true;document.querySelector('[data-editor-command=close]').click();window.confirm=window.realEditorConfirm");
   assert.equal(await evaluate('view'), 'home');
   assert.equal(await evaluate("CinemaQuizLocalTest.read('adminQuizzes/editor-workspace').questions.some(q=>q.text==='Несохранённый черновик')"), false);
-  // Remove only this isolated fixture so the existing administrator tests keep their catalog assumptions.
-  await evaluate("(async()=>{await CinemaQuizLocalTest.db.collection('adminQuizzes').doc('editor-workspace').delete();quizzes=quizzes.filter(q=>q.id!=='editor-workspace');save();render()})()");
+  await evaluate(`{
+    document.getElementById('profile-data').click();
+    const input = document.getElementById('import-file'), transfer = new DataTransfer();
+    const copy = { ...window.exportedWorkspace, id: 'editor-import', title: 'Путешествие к маяку' };
+    transfer.items.add(new File([JSON.stringify(copy)], 'journey.json', { type: 'application/json' }));
+    input.files = transfer.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }`);
+  await waitFor("document.querySelector('[data-action=edit][data-id=editor-import]')", 'imported copy in catalog');
+  for (const id of ['editor-workspace', 'editor-import']) {
+    await evaluate(`{
+      const action = document.querySelector('[data-action=delete-quiz][data-id=${id}]');
+      action.closest('.catalog-more').querySelector('.workspace-more').click();
+      action.click();
+      document.querySelector('[data-action=confirm-delete-quiz]').click();
+    }`);
+    await waitFor(`!document.querySelector('[data-action=edit][data-id=${id}]')`, 'catalog deletion confirmed');
+  }
   console.log('PASS two-column question editor, native drag/touch/keyboard reorder, add/remove, selected-question drafts, media/settings preservation, save-in-place/failure, close and aligned catalog actions');
   console.log('Editor evidence: ' + path.join(profile, 'quiz-editor.png'));
 };

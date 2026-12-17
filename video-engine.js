@@ -75,16 +75,19 @@
     const controls = `<div class="field"><label>Тип вопроса<select data-video-type="${i}"><option value="text">Обычный вопрос</option><option value="video" ${isVideo(q) ? 'selected' : ''}>Видеовопрос</option></select></label></div>`;
     const fields = isVideo(q) ? `<section class="video-editor" data-video-editor="${i}">
       <div class="field"><label>Видеофайл MP4<input type="file" accept=".mp4,video/mp4" data-video-file="${i}" data-video-kind="source"></label><small>${esc(source?.name || 'Видео не выбрано')}</small></div>
+      <div class="field"><label>Видео правильного ответа (необязательно)<input type="file" accept=".mp4,video/mp4" data-video-file="${i}" data-video-kind="answer"></label><small>${esc(answer?.name || 'Видеоответ не выбран')}</small></div>
+      <div class="editor-tools"><button type="button" class="button secondary" data-video-command="preview" data-index="${i}">Предпросмотр фрагмента</button>${answer ? `<button type="button" class="button ghost" data-video-command="preview-answer" data-index="${i}">Предпросмотр ответа</button><button type="button" class="button ghost" data-video-command="remove-answer" data-index="${i}">Убрать видеоответ</button>` : ''}</div>
+      <div class="video-preview" data-video-preview="${i}"></div><p class="tip editor-video-note">Видео хранится в этом браузере. На компьютере ведущего загрузите файлы заранее. JSON содержит только ссылки на локальные файлы.</p>
+      <div class="editor-video-fields">
       <div class="two-col"><label class="field">Начало, сек.<input type="number" min="0" step="0.01" data-video-setting="start" value="${esc(v.start ?? 0)}"></label><label class="field">Конец, сек.<input type="number" min="0" step="0.01" data-video-setting="end" value="${esc(v.end ?? 0)}"></label></div>
       <label class="field">Громкость, %<input type="number" min="0" max="100" data-video-setting="volume" value="${esc(Math.round((v.volume ?? 1) * 100))}"></label>
       <label class="field">Режим<select data-video-setting="mode">${Object.entries(modes).map(([key, label]) => `<option value="${key}" ${(v.mode || 'A') === key ? 'selected' : ''}>${key} — ${label}</option>`).join('')}</select></label>
       <label class="video-autoplay-option"><input type="checkbox" data-video-setting="autoplay" ${v.autoplay === true ? 'checked' : ''}> Автоматически запускать видео при появлении вопроса</label>
       <label class="field">Отображение на киноэкране<select data-video-setting="layout"><option value="full">Видео на весь экран</option><option value="split" ${v.layout === 'split' ? 'selected' : ''}>Видео рядом с вопросом</option></select></label>
-      <div class="field"><label>Видео правильного ответа (необязательно)<input type="file" accept=".mp4,video/mp4" data-video-file="${i}" data-video-kind="answer"></label><small>${esc(answer?.name || 'Видеоответ не выбран')}</small></div>
-      <div class="editor-tools"><button type="button" class="button secondary" data-video-command="preview" data-index="${i}">Предпросмотр фрагмента</button>${answer ? `<button type="button" class="button ghost" data-video-command="preview-answer" data-index="${i}">Предпросмотр ответа</button><button type="button" class="button ghost" data-video-command="remove-answer" data-index="${i}">Убрать видеоответ</button>` : ''}</div>
-      <div class="video-preview" data-video-preview="${i}"></div><p class="tip">Видео хранится в этом браузере. На компьютере ведущего загрузите файлы заранее. JSON содержит только ссылки на локальные файлы.</p>
+      </div>
     </section>` : '';
-    return originalQuestionHtml(q, i).replace('<div class="field question-text-field">', controls + fields + '<div class="field question-text-field">');
+    return originalQuestionHtml(q, i).replace('<!-- question-type -->', controls)
+      .replace('<div class="field editor-answers">', fields + '<div class="field editor-answers">');
   };
   const originalReadEditor = readEditor;
   readEditor = function() {
@@ -151,13 +154,18 @@
       <button class="button ghost" data-video-command="skip">Перейти к голосованию</button><button class="button ghost" data-video-command="answer">Показать видеоответ</button><button class="button ghost" data-video-command="layout">Сменить отображение</button><button class="button ghost" data-video-command="fullscreen">На весь экран</button>
     </div></section>`;
   }
-  function message(session, value) { if (session && !session.disposed) session.panel.querySelector('.video-message').textContent = value; }
+  function message(session, value, needsAction = false) {
+    if (!session || session.disposed) return;
+    session.panel.querySelector('.video-message').textContent = value;
+    const controls = session.panel.querySelector('.cinema-video-tools');
+    if (needsAction && controls) controls.open = true;
+  }
   function loadMedia(panel, config, source, completed) {
     const video = document.createElement('video');
     video.playsInline = true; video.preload = 'auto'; video.volume = config.volume;
     panel.querySelector('.video-surface').append(video);
     const session = { panel, video, config, completed, disposed: false, ended: false };
-    const fail = () => message(session, 'Ошибка воспроизведения. Повторите запуск или перейдите к голосованию.');
+    const fail = () => message(session, 'Ошибка воспроизведения. Повторите запуск или перейдите к голосованию.', true);
     video.onerror = fail;
     video.onwaiting = () => message(session, 'Видео загружается…');
     video.onplaying = () => message(session, 'Воспроизведение');
@@ -171,7 +179,7 @@
     video.onended = finish;
     video.onloadedmetadata = () => {
       clearTimeout(session.loadTimeout);
-      if (config.start >= video.duration || config.end > video.duration + 0.05) { message(session, 'Фрагмент выходит за пределы видео. Исправьте настройки.'); return; }
+      if (config.start >= video.duration || config.end > video.duration + 0.05) { message(session, 'Фрагмент выходит за пределы видео. Исправьте настройки.', true); return; }
       video.currentTime = config.start; session.ready = true; message(session, 'Видео готово. Нажмите «Воспроизвести».');
       maybeAutoplay(session);
     };
@@ -180,18 +188,18 @@
       if (video.currentTime >= config.end && !video.paused) finish();
     }, 30);
     video.ontimeupdate = () => { if (video.currentTime >= config.end) finish(); };
-    session.loadTimeout = setTimeout(() => message(session, 'Видео не загрузилось за 15 секунд. Повторите запуск или пропустите видео.'), 15000);
+    session.loadTimeout = setTimeout(() => message(session, 'Видео не загрузилось за 15 секунд. Повторите запуск или пропустите видео.', true), 15000);
     resolveSource(source).then(resource => {
       if (session.disposed) resource.release?.(resource.url);
       else { session.resource = resource; video.src = resource.url; }
-    }).catch(error => { clearTimeout(session.loadTimeout); message(session, error.message); });
+    }).catch(error => { clearTimeout(session.loadTimeout); message(session, error.message, true); });
     return session;
   }
   async function playSession(session, restart = false) {
     if (!session?.ready) { message(session, 'Видео ещё не готово. Проверьте файл или повторите предпросмотр.'); return false; }
     if (restart || session.ended) { session.video.currentTime = session.config.start; session.ended = false; }
     try { await session.video.play(); return true; }
-    catch (error) { message(session, error.name === 'NotAllowedError' ? 'Браузер заблокировал запуск. Нажмите «Воспроизвести» ещё раз.' : 'Не удалось воспроизвести MP4. Проверьте кодек файла.'); return false; }
+    catch (error) { message(session, error.name === 'NotAllowedError' ? 'Браузер заблокировал запуск. Нажмите «Воспроизвести» ещё раз.' : 'Не удалось воспроизвести MP4. Проверьте кодек файла.', true); return false; }
   }
   function maybeAutoplay(session) {
     if (session !== current || !session.ready || session.disposed || session.autoAttempted || session.config.autoplay !== true) return;
@@ -242,18 +250,41 @@
       } else { session.voting = true; render(); }
     } finally { session.opening = false; }
   }
-  const originalHostHtml = hostHtml, originalPlayerHtml = playerHtml;
+  const originalHostHtml = hostHtml;
   hostHtml = function() {
     const context = questionContext();
     if (!context?.host || !isVideo(context.question)) return originalHostHtml();
-    if (roomPublic.status !== 'lobby') return originalHostHtml();
-    return `<div class="live-head"><h1 class="page-title">${esc(roomPublic.title)}</h1><div class="room-badge">КОД <b>${esc(liveRoom.code)}</b></div></div><div class="live-projector panel"><div class="projector-question"><div class="projector-kicker">ВИДЕОВОПРОС ${context.index + 1}</div>${context.question.video.mode === 'D' ? '' : `<h2>${esc(context.question.text)}</h2>`}</div></div><div class="live-host-footer"><button class="button ghost" data-action="leave-live">Выйти из комнаты</button></div>`;
+    return cinemaHostHtml(true);
   };
-  playerHtml = function() {
-    if (roomPublic?.videoPhase === 'watching') return `<div class="phone-game"><div class="panel phone-panel"><h2>Смотрите на большой экран</h2><p>Голосование откроется после команды ведущего.</p></div><button class="button ghost" data-action="leave-live">Выйти из игры</button></div>`;
-    const html = originalPlayerHtml();
-    return roomPublic?.videoMode === 'B' && roomPublic.status === 'question' ? html.replace('<div class="panel phone-panel">', '<div class="panel phone-panel"><p class="video-phone-hint">Смотрите на большой экран · отвечайте ниже</p>') : html;
-  };
+  function applyHostLayout(target, session, waiting, mode) {
+    const changeable = waiting && mode !== 'D';
+    const layout = waiting ? (changeable ? session.layout || session.config.layout : 'full') : 'split';
+    target.dataset.videoLayout = layout;
+    if (session.hostLayout === 'full' && layout === 'split' && !waiting) {
+      target.querySelector('.cinema-question-copy').classList.add('cinema-balance-enter');
+    }
+    session.hostLayout = layout;
+    session.panel.querySelector('[data-video-command="layout"]').hidden = !changeable;
+    session.panel.querySelector('[data-video-command="layout"]').textContent = layout === 'full' ? 'Показать вопрос рядом' : 'Видео на весь экран';
+  }
+  function prepareHostControls(session, open = false) {
+    if (session.panel.querySelector('.cinema-video-tools')) return;
+    const message = session.panel.querySelector('.video-message');
+    const controls = session.panel.querySelector('.video-controls');
+    const details = document.createElement('details');
+    details.className = 'cinema-video-tools';
+    details.open = open;
+    details.innerHTML = '<summary>Управление видео</summary><div class="cinema-video-toolbox"></div>';
+    const toolbox = details.lastElementChild;
+    toolbox.append(message, controls);
+    const volume = document.createElement('label');
+    volume.innerHTML = '<span>Громкость</span><input type="range" min="0" max="100">';
+    const input = volume.lastElementChild;
+    input.value = Math.round(session.video.volume * 100);
+    input.addEventListener('input', () => { session.video.volume = Number(input.value) / 100; });
+    toolbox.append(volume);
+    session.panel.append(details);
+  }
   const originalHostClock = startHostClock, originalSoloClock = startClock;
   startHostClock = function() { if (roomPublic?.videoPhase === 'watching') { clearInterval(liveClock); return; } originalHostClock(); };
   startClock = function() {
@@ -303,14 +334,15 @@
     }
     const target = document.querySelector(context.host ? '.live-projector' : '.play-card');
     if (!target) return;
-    if (retained) target.prepend(panel);
+    const mediaTarget = context.host ? target.querySelector('.cinema-video-slot') : target;
+    if (retained) mediaTarget.prepend(panel);
     else {
       if (preloaded?.key === JSON.stringify(context.question.video.source)) {
         current = preloaded; preloaded = null;
-        target.prepend(current.panel);
+        mediaTarget.prepend(current.panel);
       } else {
-        target.insertAdjacentHTML('afterbegin', mediaPanel());
-        current = loadMedia(target.querySelector('.video-stage'), context.question.video, context.question.video.source);
+        mediaTarget.insertAdjacentHTML('afterbegin', mediaPanel());
+        current = loadMedia(mediaTarget.querySelector('.video-stage'), context.question.video, context.question.video.source);
       }
       current.key = context.key;
       const session = current;
@@ -326,8 +358,11 @@
       current.autoAttempted = true;
       current.video?.pause();
     }
-    target.dataset.videoLayout = current.layout || context.question.video.layout;
     const waiting = context.host ? roomPublic.status === 'lobby' : !current.voting;
+    if (context.host) {
+      prepareHostControls(current);
+      applyHostLayout(target, current, waiting, context.question.video.mode);
+    } else target.dataset.videoLayout = current.layout || context.question.video.layout;
     target.classList.toggle('video-watching', waiting);
     target.classList.toggle('video-hide-question', waiting && context.question.video.mode === 'D');
     const reveal = context.host ? roomPublic.status === 'reveal' : answered;
@@ -371,17 +406,25 @@
       if (command === 'skip') { session.video.pause(); await openVoting(session); }
       if (command === 'fullscreen') await (session.panel.closest('.live-projector, .play-card, .video-preview') || session.panel).requestFullscreen();
       if (command === 'layout') {
-        const target = session.panel.parentElement;
-        session.layout = target.dataset.videoLayout === 'split' ? 'full' : 'split'; target.dataset.videoLayout = session.layout;
+        const target = session.panel.closest('.live-projector, .play-card');
+        session.layout = target.dataset.videoLayout === 'split' ? 'full' : 'split';
+        const context = questionContext();
+        if (context?.host) applyHostLayout(target, session, roomPublic.status === 'lobby', context.question.video.mode);
+        else target.dataset.videoLayout = session.layout;
       }
       if (command === 'answer') {
         const context = questionContext();
         if (!context || !(context.host ? roomPublic.status === 'reveal' : answered) || !context.question.video.answer) return;
+        const controlsOpen = session.panel.querySelector('.cinema-video-tools')?.open;
         dispose(session);
         const oldPanel = session.panel; oldPanel.innerHTML = document.createRange().createContextualFragment(mediaPanel()).firstElementChild.innerHTML;
         const config = { ...context.question.video, start: 0, end: context.question.video.answer.duration };
         current = await loadMedia(oldPanel, config, context.question.video.answer);
         current.key = context.key; current.voting = true; current.panel.querySelector('[data-video-command="skip"]').hidden = true;
+        if (context.host) {
+          prepareHostControls(current, controlsOpen);
+          applyHostLayout(oldPanel.closest('.live-projector'), current, false, context.question.video.mode);
+        }
       }
     } catch (error) { toast(error.message || 'Не удалось выполнить действие с видео.'); }
   });

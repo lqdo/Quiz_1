@@ -12,9 +12,28 @@ function save(quiz) {
   localStorage.setItem(STORE, JSON.stringify(quizzes));
 }
 function esc(s=''){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function sampleQuiz(){return {id:crypto.randomUUID(),title:'Киновикторина: угадай фильм',description:'Проверьте, насколько хорошо вы знаете кино.',category:'Кино',icon:'🎬',questions:[{text:'Какой фильм получил первый в истории «Оскар» за лучший фильм?',options:['Крылья','Метрополис','Певец джаза','Рассвет'],correct:0,seconds:20,explanation:'В 1929 году награду получил фильм «Крылья». '},{text:'Как зовут волшебника из книг Дж. К. Роулинг?',options:['Фродо','Гарри Поттер','Перси Джексон','Артур Пендрагон'],correct:1,seconds:20,explanation:'Герой серии книг — Гарри Поттер.'},{text:'В каком городе разворачивается действие фильма «Мулен Руж!»?',options:['Лондон','Рим','Париж','Берлин'],correct:2,seconds:20,explanation:'Кабаре Мулен Руж находится в Париже.'}],created:Date.now()}}
+function sampleQuiz() {
+  return {
+    id: crypto.randomUUID(), title: 'Небесный город', description: 'Викторина по вымышленному фильму о городе над облаками.',
+    category: 'Кино', icon: defaultQuizIcon, created: Date.now(),
+    questions: [
+      { text: 'Что освещает Небесный город после заката?', options: ['Солнечные фонари', 'Маяки', 'Неоновые вывески', 'Факелы'], correct: 0, seconds: 20, explanation: 'Фонари накапливают свет днём.' },
+      { text: 'Кто отправляется искать пропавший маяк?', options: ['Хранитель архива', 'Пилот Лея Ветрова', 'Мастер часов', 'Смотритель моста'], correct: 1, seconds: 20, explanation: 'Поиски возглавляет пилот городского дирижабля.' },
+      { text: 'Где герои находят карту облачных дорог?', options: ['В обсерватории', 'На рынке', 'В старой башне', 'В ангарах'], correct: 2, seconds: 20, explanation: 'Карта хранится в старой башне над садом.' }
+    ]
+  };
+}
 if(!quizzes.length){quizzes=[sampleQuiz()];save()}
-function homeHtml(){const total=quizzes.reduce((n,q)=>n+q.questions.length,0);return `<div class="welcome-row"><div><div class="eyebrow">КИНОТЕАТР «ЦЕНТРАЛЬНЫЙ»</div><h1 class="page-title">Добро пожаловать! 👋</h1><p class="subhead">Собирайте гостей кинотеатра на общую викторину.</p></div><button class="button primary" data-action="new"><span class="plus">＋</span>Создать викторину</button></div><div class="stats"><div class="stat-card"><div class="stat-icon">▤</div><div><strong>${quizzes.length}</strong><small>Мои викторины</small></div></div><div class="stat-card"><div class="stat-icon">☷</div><div><strong>${total}</strong><small>Всего вопросов</small></div></div></div><div class="section-heading"><h2>Мои викторины</h2></div><div class="quiz-grid">${quizzes.length?quizzes.map((q,i)=>quizCard(q,i)).join(''):`<div class="empty-state"><div class="big">✦</div><h3>Здесь появятся ваши викторины</h3><p>Создайте первую викторину, чтобы она появилась здесь.</p><button class="button primary" data-action="new">Создать первую викторину</button></div>`}</div>`}
+function homeHtml() {
+  return `<section class="catalog">
+    <div class="catalog-heading"><h1 class="page-title">Мои викторины</h1>
+      <button class="button primary" data-action="new">＋ Создать викторину</button></div>
+    ${quizzes.length ? `<div class="catalog-table-wrap"><table class="catalog-table">
+      <thead><tr><th scope="col">№</th><th scope="col">Викторина</th><th scope="col">Вопросов</th><th scope="col">Создана</th><th scope="col">Статус</th><th scope="col">Действия</th></tr></thead>
+      <tbody>${quizzes.map(quizRow).join('')}</tbody></table></div>` :
+      '<p class="catalog-empty">Викторин пока нет.</p>'}
+  </section>`;
+}
 function plural(n,a,b,c){return n%10===1&&n%100!==11?a:n%10>=2&&n%10<=4&&(n%100<12||n%100>14)?b:c}
 let pendingCoverUpload = null;
 
@@ -78,11 +97,50 @@ document.addEventListener('click', event => {
 });
 
 let selectedQuestionIndex = 0, editorSection = 'questions', savedEditorSnapshot = '', editorDragIndex = null, editorSaving = false;
+function workspaceMenu(id, label, buttons) {
+  return `<button type="button" class="workspace-more" popovertarget="${id}" aria-label="${label}">•••</button>
+    <div id="${id}" class="workspace-menu" popover>${buttons}</div>`;
+}
+
+document.addEventListener('click', event => {
+  const button = event.target.closest('.workspace-more');
+  if (!button) return;
+  const menu = document.getElementById(button.getAttribute('popovertarget'));
+  const anchor = button.getBoundingClientRect();
+  const below = window.innerHeight - anchor.bottom;
+  menu.style.left = Math.max(8, anchor.right - 164) + 'px';
+  menu.style.top = (below >= 108 ? anchor.bottom + 5 : Math.max(8, anchor.top - 100)) + 'px';
+});
+
+function questionTypeIcon(question) {
+  const type = question.type === 'video' ? 'video' : question.image ? 'image' : 'text';
+  const paths = {
+    video: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="m10 9 5 3-5 3z"/>',
+    image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="1.5"/><path d="m3 17 5-4 3 2 4-5 6 6"/>',
+    text: '<path d="M5 6h14M5 12h14M5 18h10"/>'
+  };
+  const labels = { video: 'Видео', image: 'Изображение', text: 'Текст' };
+  return `<svg class="question-type-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${labels[type]}"><title>${labels[type]}</title>${paths[type]}</svg>`;
+}
+
+function refreshQuestionType(index, image) {
+  const icon = document.querySelector(`[data-editor-row="${index}"] .question-type-icon`);
+  if (icon) icon.outerHTML = questionTypeIcon({ image });
+}
+
 function questionListHtml() {
-  return editing.questions.map((question, index) => `<div class="editor-question-row ${editorSection === 'questions' && index === selectedQuestionIndex ? 'is-selected' : ''}" data-editor-row="${index}">
-    <button type="button" class="question-drag-handle" draggable="true" data-editor-drag="${index}" aria-label="Переместить вопрос ${index + 1}" title="Перетащите вопрос выше или ниже. С клавиатуры — Alt + ↑ или ↓">✥</button>
-    <button type="button" class="question-select" data-editor-command="select" data-index="${index}" aria-current="${editorSection === 'questions' && index === selectedQuestionIndex ? 'true' : 'false'}"><span class="question-list-number">${index + 1}</span><span class="question-list-title">${esc(question.text || 'Новый вопрос')}</span>${question.type === 'video' ? '<span class="question-video-badge" title="Видеовопрос">▶</span>' : ''}</button>
-  </div>`).join('');
+  return editing.questions.map((question, index) => {
+    const title = esc(question.text || 'Новый вопрос');
+    const active = selectedQuestionIndex === index;
+    return `<div class="editor-question-row ${active ? 'is-selected' : ''}" data-editor-row="${index}">
+      <button type="button" class="question-drag-handle" draggable="true" data-editor-drag="${index}" aria-label="Переместить вопрос ${index + 1}" title="Перетащите вопрос выше или ниже. С клавиатуры — Alt + ↑ или ↓">⠿</button>
+      <button type="button" class="question-select" data-editor-command="select" data-index="${index}" aria-current="${active}" title="${title}"><span class="question-list-number">${index + 1}</span><span class="question-list-title">${title}</span></button>
+      ${questionTypeIcon(question)}
+      ${workspaceMenu('question-actions-' + index, 'Действия вопроса ' + (index + 1),
+        `<button type="button" data-editor-command="duplicate" data-index="${index}">Дублировать</button>
+          <button type="button" class="workspace-delete" data-action="remove-question" data-index="${index}">Удалить</button>`)}
+    </div>`;
+  }).join('');
 }
 const quizThemeLabels = { site: 'Тема сайта', light: 'Светлая', dark: 'Тёмная', custom: 'Своя тема' };
 
@@ -105,18 +163,57 @@ document.addEventListener('change', event => {
 
 function editorHtml() {
   const q = editing;
-  selectedQuestionIndex = Math.max(0, Math.min(selectedQuestionIndex, q.questions.length - 1));
-  const settings = `<section class="editor-settings"><h2 class="panel-title">Настройки викторины</h2><div class="field"><label for="quiz-title">Название викторины *</label><input id="quiz-title" type="text" value="${esc(q.title || '')}" placeholder="Введите название" required maxlength="80"></div><div class="field"><label for="quiz-desc">Краткое описание</label><textarea id="quiz-desc" placeholder="О чём ваша игра?">${esc(q.description || '')}</textarea></div>${coverEditorHtml()}
-    ${quizThemeFields(q.theme)}
-    <div class="switch-row"><label for="shuffle">Перемешать вопросы</label><input id="shuffle" class="switch" type="checkbox" ${q.shuffle ? 'checked' : ''}></div>
-    <div class="switch-row"><label for="show-explanation">Показывать объяснение</label><input id="show-explanation" class="switch" type="checkbox" ${q.showExplanation !== false ? 'checked' : ''}></div>
-    <button class="button ghost" data-action="export-one">Экспортировать .json</button></section>`;
-  return `<div class="quiz-editor"><div class="editor-heading"><div class="eyebrow">КОНСТРУКТОР ВИКТОРИНЫ</div><h1 class="page-title">${esc(q.title || 'Новая викторина')}</h1></div>
-    <div class="quiz-editor-workspace"><aside class="editor-question-sidebar"><div class="editor-section-tabs"><button class="editor-section-tab ${editorSection === 'settings' ? 'active' : ''}" data-editor-command="settings" aria-pressed="${editorSection === 'settings'}">Настройки</button><button class="editor-section-tab ${editorSection === 'questions' ? 'active' : ''}" data-editor-command="questions" aria-pressed="${editorSection === 'questions'}">Вопросы <span>${q.questions.length}</span></button></div><div class="editor-question-list" aria-label="Список вопросов">${questionListHtml()}</div></aside>
-    <section class="editor-question-panel" aria-label="Редактирование выбранного вопроса">${editorSection === 'settings' ? settings : q.questions.length ? questionHtml(q.questions[selectedQuestionIndex], selectedQuestionIndex) : '<div class="editor-empty"><h2>Добавьте первый вопрос</h2><p>Он появится в списке слева.</p></div>'}</section></div>
-    <footer class="editor-footer"><button class="button ghost" data-editor-command="close">Закрыть</button><button class="button primary" data-action="save-quiz">Сохранить</button><button class="button secondary editor-add-question" data-action="add-question">＋ Добавить вопрос</button></footer></div>`;
+  const count = q.questions.length;
+  selectedQuestionIndex = Math.max(0, Math.min(selectedQuestionIndex, count - 1));
+  const inQuestions = editorSection === 'questions';
+  const settings = `<section class="editor-settings">
+    <div class="editor-settings-identity">${coverEditorHtml()}<div>
+      <div class="field"><label for="quiz-title">Название викторины *</label><input id="quiz-title" type="text" value="${esc(q.title || '')}" required maxlength="80"></div>
+      <div class="field"><label for="quiz-desc">Краткое описание</label><textarea id="quiz-desc">${esc(q.description || '')}</textarea></div>
+    </div></div>
+    <div class="editor-settings-options"><div>${quizThemeFields(q.theme)}</div><div>
+      <div class="switch-row"><label for="shuffle">Перемешать вопросы</label><input id="shuffle" class="switch" type="checkbox" ${q.shuffle ? 'checked' : ''}></div>
+      <div class="switch-row"><label for="show-explanation">Показывать объяснение</label><input id="show-explanation" class="switch" type="checkbox" ${q.showExplanation !== false ? 'checked' : ''}></div>
+      <button class="button secondary" data-action="export-one">Экспортировать .json</button>
+    </div></div>
+  </section>`;
+  return `<div class="quiz-editor">
+    <div class="editor-heading"><button class="button secondary editor-back" data-editor-command="close" aria-label="К викторинам">←</button><h1 class="page-title">${esc(q.title || 'Новая викторина')}</h1>
+      <div class="editor-section-tabs" aria-label="Раздел редактора">
+        <button class="editor-section-tab ${inQuestions ? 'active' : ''}" data-editor-command="questions" aria-pressed="${inQuestions}">Вопросы</button>
+        <button class="editor-section-tab ${inQuestions ? '' : 'active'}" data-editor-command="settings" aria-pressed="${!inQuestions}">Настройки</button></div>
+    </div>
+    <div class="quiz-editor-workspace ${inQuestions ? '' : 'is-settings'}">
+      ${inQuestions ? `<aside class="editor-question-sidebar"><div class="editor-question-list" aria-label="Список вопросов">${questionListHtml()}</div></aside>` : ''}
+      <section class="editor-question-panel" aria-label="${inQuestions ? 'Редактирование выбранного вопроса' : 'Общие настройки'}">${inQuestions ? (count ? questionHtml(q.questions[selectedQuestionIndex], selectedQuestionIndex) : '<div class="editor-empty">Добавьте первый вопрос.</div>') : settings}</section>
+    </div>
+    <footer class="editor-footer">
+      <div class="editor-footer-actions"><button class="button primary" data-action="save-quiz">Сохранить</button><button class="button secondary" data-editor-command="close">Закрыть</button></div>
+      <div class="editor-pager">
+        <button class="button secondary" data-editor-command="select" data-index="${selectedQuestionIndex - 1}" aria-label="Предыдущий вопрос" ${selectedQuestionIndex > 0 ? '' : 'disabled'}>‹</button>
+        <span>Вопрос ${count ? selectedQuestionIndex + 1 : 0} из ${count}</span>
+        <button class="button secondary" data-editor-command="select" data-index="${selectedQuestionIndex + 1}" aria-label="Следующий вопрос" ${selectedQuestionIndex + 1 < count ? '' : 'disabled'}>›</button>
+      </div>
+      <button class="button primary editor-add-question" data-action="add-question">＋ Добавить вопрос</button>
+    </footer>
+  </div>`;
 }
-function questionHtml(q,i){return `<div class="question-item" data-q-index="${i}"><div class="question-top"><span class="question-label">ВОПРОС ${i+1}</span><button class="question-remove" title="Удалить вопрос" data-action="remove-question" data-index="${i}">Удалить ×</button></div><div class="field question-text-field"><label>Текст вопроса<textarea data-q-text="${i}" placeholder="Введите текст вопроса" rows="4">${esc(q.text)}</textarea></label></div><div class="field"><label>Варианты ответа <span style="color:#818496;font-weight:400">— отметьте правильный</span></label><div class="option-list">${q.options.map((o,j)=>`<div class="option-row"><input type="radio" name="correct-${i}" data-correct="${i}" value="${j}" ${q.correct===j?'checked':''} aria-label="Правильный ответ"><input type="text" data-option="${i}-${j}" value="${esc(o)}" placeholder="Вариант ${j+1}"><button class="question-remove" data-action="remove-option" data-q="${i}" data-o="${j}" title="Удалить">×</button></div>`).join('')}</div><button class="add-option" data-action="add-option" data-index="${i}">＋ Добавить вариант ответа</button></div><div class="two-col"><div class="field"><label>Время на ответ (сек.)</label><input type="number" min="5" max="180" data-seconds="${i}" value="${q.seconds||20}"></div><div class="field"><label>Пояснение (необязательно)</label><input data-explanation="${i}" value="${esc(q.explanation||'')}" placeholder="Почему этот ответ верный?"></div></div></div>`}
+
+function questionHtml(q, i) {
+  return `<div class="question-item" data-q-index="${i}">
+    <div class="editor-question-controls"><!-- question-type --><div class="field"><label>Время на ответ, сек.<input type="number" min="5" max="180" data-seconds="${i}" value="${esc(q.seconds || 20)}"></label></div></div>
+    <div class="field question-text-field"><label>Текст вопроса<textarea data-q-text="${i}" rows="2" placeholder="Введите текст вопроса">${esc(q.text)}</textarea></label></div>
+    <!-- question-media -->
+    <div class="field editor-answers"><label>Варианты ответа</label><div class="option-list">${q.options.map((option, index) => `<div class="option-row">
+      <input type="radio" name="correct-${i}" data-correct="${i}" value="${index}" ${q.correct === index ? 'checked' : ''} aria-label="Вариант ${index + 1} — правильный ответ">
+      <input type="text" data-option="${i}-${index}" value="${esc(option)}" placeholder="Вариант ${index + 1}" aria-label="Вариант ${index + 1}">
+      <button class="question-remove" data-action="remove-option" data-q="${i}" data-o="${index}" aria-label="Удалить вариант ${index + 1}">×</button></div>`).join('')}</div>
+      <button class="button secondary" data-action="add-option" data-index="${i}">＋ Добавить вариант ответа</button></div>
+    <details class="editor-advanced"><summary>Дополнительные настройки</summary>
+      <div class="field"><label>Пояснение (необязательно)<input data-explanation="${i}" value="${esc(q.explanation || '')}"></label></div>
+    </details>
+  </div>`;
+}
 function readEditor() {
   const questions = structuredClone(editing.questions);
   document.querySelectorAll('.question-item').forEach(element => {
@@ -153,6 +250,20 @@ document.addEventListener('change', event => {
   event.target.value = editing.questions[Number(event.target.dataset.videoType)]?.type === 'video' ? 'video' : 'text';
   event.stopImmediatePropagation();
 }, true);
+function leaveEditorAllowed(draft) {
+  if (view !== 'editor') return true;
+  if (editorMediaBusy()) return false;
+  return JSON.stringify(draft || readEditor()) === savedEditorSnapshot ||
+    confirm('Есть несохранённые изменения. Закрыть редактор без сохранения?');
+}
+
+document.addEventListener('click', event => {
+  if (event.target.closest('.topbar [data-action="home"], .topbar [data-action="join"]') && !leaveEditorAllowed()) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  }
+}, true);
+
 function addEditorQuestion() {
   if (editorMediaBusy()) return;
   editing = readEditor();
@@ -161,6 +272,7 @@ function addEditorQuestion() {
 }
 function removeEditorQuestion(index) {
   if (editorMediaBusy()) return;
+  if (!editing.questions[index] || !confirm('Удалить вопрос ' + (index + 1) + ' из черновика?')) return;
   editing = readEditor(); editing.questions.splice(index, 1);
   if (selectedQuestionIndex > index) selectedQuestionIndex--;
   selectedQuestionIndex = Math.max(0, Math.min(selectedQuestionIndex, editing.questions.length - 1)); render();
@@ -177,17 +289,25 @@ document.addEventListener('click', event => {
   const command = button.dataset.editorCommand;
   const draft = readEditor();
   if (command === 'close') {
-    if (JSON.stringify(draft) !== savedEditorSnapshot && !confirm('Есть несохранённые изменения. Закрыть редактор без сохранения?')) return;
+    if (!leaveEditorAllowed(draft)) return;
     setView('home'); return;
   }
   editing = draft;
-  if (command === 'select') selectedQuestionIndex = Number(button.dataset.index);
+  const index = Number(button.dataset.index);
+  if (command === 'duplicate' && draft.questions[index]) {
+    draft.questions.splice(index + 1, 0, structuredClone(draft.questions[index]));
+    selectedQuestionIndex = index + 1;
+  }
+  if (command === 'select' && draft.questions[index]) selectedQuestionIndex = index;
   editorSection = command === 'settings' ? 'settings' : 'questions'; render();
 });
 document.addEventListener('input', event => {
   if (!event.target.matches('[data-q-text]')) return;
   const index = Number(event.target.dataset.qText), label = document.querySelector(`[data-editor-row="${index}"] .question-list-title`);
-  if (label) label.textContent = event.target.value.trim() || 'Новый вопрос';
+  if (label) {
+    label.textContent = event.target.value.trim() || 'Новый вопрос';
+    label.closest('.question-select').title = label.textContent;
+  }
 });
 document.addEventListener('dragstart', event => {
   const handle = event.target.closest('[data-editor-drag]');
@@ -251,7 +371,19 @@ async function saveQuiz() {
     toast('Добавьте название викторины');
     return;
   }
-  if(!q.questions.length){toast('Добавьте хотя бы один вопрос');return}for(let i=0;i<q.questions.length;i++){if(!q.questions[i].text||q.questions[i].options.filter(Boolean).length<2){toast(`Заполните вопрос ${i+1} и добавьте минимум два ответа`);return}if(q.questions[i].options[q.questions[i].correct]===''){toast(`Отметьте заполненный правильный ответ в вопросе ${i+1}`);return}}
+  if (!q.questions.length) { toast('Добавьте хотя бы один вопрос'); return; }
+  const invalid = q.questions.findIndex(questionProblem);
+  if (invalid >= 0) {
+    editing = q;
+    selectedQuestionIndex = invalid;
+    editorSection = 'questions';
+    render();
+    const missingContent = questionProblem(q.questions[invalid]) === 'content';
+    document.querySelector(missingContent ? '[data-q-text]' : '[data-correct]')?.focus();
+    toast(missingContent ? `Заполните вопрос ${invalid + 1} и добавьте минимум два ответа` :
+      `Отметьте заполненный правильный ответ в вопросе ${invalid + 1}`);
+    return;
+  }
   const button = document.querySelector('[data-action="save-quiz"]');
   if (button?.disabled) return;
   if (button) button.disabled = true;
@@ -332,14 +464,47 @@ function updateSiteNavigation() {
     else button.removeAttribute('aria-current');
   });
 }
-function render(){updateSiteNavigation();const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor'){root.innerHTML=editorHtml();scrollSelectedEditorQuestion();}if(view==='play')root.innerHTML=playHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host'){const screen=document.querySelector('.live-projector');if(screen&&document.fullscreenElement===screen){const template=document.createElement('template');template.innerHTML=hostHtml();const nextScreen=template.content.querySelector('.live-projector');screen.className=nextScreen.className;delete screen.dataset.videoLayout;screen.replaceChildren(...nextScreen.childNodes)}else root.innerHTML=hostHtml();}if(view==='player')root.innerHTML=playerHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock();applyCurrentQuizTheme();renderRoomStatus(root)}
+function render(){document.body.classList.toggle('workbench', !document.body.classList.contains('quiz-guest') && ['home', 'editor', 'admin'].includes(view));updateSiteNavigation();const root=document.getElementById('app');if(view==='home')root.innerHTML=homeHtml();if(view==='editor'){root.innerHTML=editorHtml();scrollSelectedEditorQuestion();}if(view==='play')root.innerHTML=playHtml();if(view==='join')root.innerHTML=joinHtml();if(view==='host'){updateFinalCeremony();const screen=document.querySelector('.live-projector');if(screen&&document.fullscreenElement===screen){const template=document.createElement('template');template.innerHTML=hostHtml();const nextScreen=template.content.querySelector('.live-projector');screen.className=nextScreen.className;screen.style.cssText=nextScreen.style.cssText;delete screen.dataset.videoLayout;screen.replaceChildren(...nextScreen.childNodes)}else root.innerHTML=hostHtml();}if(view==='player')root.innerHTML=playerHtml();if(view==='play'&&activeQuiz&&gameIndex<activeQuiz.questions.length&&!answered)startClock();if(view==='host')startHostClock();if(view==='player')startPlayerClock();applyCurrentQuizTheme();renderRoomStatus(root)}
 function setView(v) {
   if (v !== view && liveRoom?.role === view) detachRoom();
   if (v !== 'join') roomRecovery = null;
   view = v;
   render();
 }
-function quizCard(q,i){return `<article class="quiz-card"><button type="button" class="quiz-delete" data-action="delete-quiz" data-id="${q.id}" title="Удалить викторину" aria-label="Удалить викторину «${esc(q.title)}»">×</button><div class="quiz-cover ${colors[i%colors.length]}" data-action="play" data-id="${q.id}">${coverImageHtml(q, 'card-cover-image') || `<span class="cover-icon">${esc(q.icon||defaultQuizIcon)}</span>`}<span class="cover-tag">${esc(q.category||'Моя викторина')}</span></div><div class="quiz-card-body"><h3 class="quiz-title" title="${esc(q.title)}">${esc(q.title)}</h3><div class="quiz-meta"><span>${q.questions.length} вопросов</span><span>Создано ${new Date(q.created||Date.now()).toLocaleDateString('ru-RU')}</span></div><div class="card-bottom"><span class="card-status">● Готова к игре</span><div class="card-actions"><button class="mini-action" data-action="edit" data-id="${q.id}">Изменить</button><button class="mini-action" data-action="play" data-id="${q.id}">Играть отдельно</button><button class="mini-action" data-action="host-game" data-id="${q.id}" title="Запустить экран ожидания">Экран ожидания</button></div></div></div></article>`}
+function questionProblem(question) {
+  const filled = value => typeof value === 'string' && value.trim();
+  if (!filled(question?.text) || !Array.isArray(question.options) || question.options.filter(filled).length < 2) return 'content';
+  return filled(question.options[question.correct]) ? '' : 'correct';
+}
+
+function quizIsReady(quiz) {
+  if (!quiz.title?.trim() || !quiz.questions?.length) return false;
+  return quiz.questions.every(question => {
+    if (questionProblem(question)) return false;
+    try { window.CinemaQuizVideo?.validate(question); return true; }
+    catch { return false; }
+  });
+}
+
+function quizRow(quiz, index) {
+  const id = esc(quiz.id);
+  const title = esc(quiz.title);
+  const ready = quizIsReady(quiz);
+  const created = new Date(quiz.created || NaN);
+  const date = Number.isFinite(created.getTime()) ? created.toLocaleDateString('ru-RU') : '—';
+  return `<tr><td class="catalog-number"><span>${index + 1}</span></td>
+    <th scope="row" class="catalog-name"><div>${coverImageHtml(quiz, 'catalog-thumbnail') || ' <span class="catalog-thumbnail catalog-fallback" aria-hidden="true">🎬</span>'}<span>${title}</span></div></th>
+    <td class="catalog-count"><span class="catalog-mobile-label" aria-hidden="true">Вопросов </span>${quiz.questions.length}</td>
+    <td class="catalog-date"><span class="catalog-mobile-label" aria-hidden="true">Создана </span>${date}</td>
+    <td class="catalog-status"><span class="${ready ? 'is-ready' : ''}">${ready ? 'Готова к игре' : 'Требует проверки'}</span></td>
+    <td class="catalog-controls"><div class="card-actions">
+      <button class="button secondary" data-action="edit" data-id="${id}">Изменить</button>
+      <button class="button secondary" data-action="play" data-id="${id}">Играть отдельно</button>
+      <button class="button primary" data-action="host-game" data-id="${id}">Экран ожидания</button>
+      <div class="catalog-more">${workspaceMenu('quiz-actions-' + index, 'Действия викторины «' + title + '»',
+        `<button type="button" class="workspace-delete" data-action="delete-quiz" data-id="${id}">Удалить викторину</button>`)}</div>
+    </div></td></tr>`;
+}
 let roomConnection = null, roomRecovery = null, roomOffline = !navigator.onLine;
 function roomIsReady() {
   return !roomOffline && (!roomConnection ||
@@ -373,11 +538,8 @@ function roomStatusHtml() {
 }
 function renderRoomStatus(root) {
   if (!['host', 'player', 'join'].includes(view)) return;
-  const target = view === 'host' ? root.querySelector('.live-projector') || root : root;
+  const target = (view === 'host' ? root.querySelector('.live-projector') : root.querySelector('[data-phone-status]')) || root;
   target.insertAdjacentHTML('afterbegin', roomStatusHtml());
-  if (view === 'player' && liveRoom && roomPublic && roomPublic.status !== 'finished') {
-    root.insertAdjacentHTML('beforeend', '<p class="room-player-score">Ваш счёт: <strong>' + livePlayerScore() + '</strong></p>');
-  }
   if (view === 'host' && !roomIsReady()) {
     root.querySelectorAll('[data-action="live-start"],[data-action="live-reveal"],[data-action="live-next"],[data-action="live-finish"]').forEach(button => { button.disabled = true; });
   }
@@ -389,6 +551,7 @@ function livePlayerScore() {
 }
 function detachRoom() {
   detachListenersOnly();
+  finalCeremony = { code: null, status: null, started: null };
   liveRoom = null; roomPublic = null; roomPlayers = {}; roomAnswers = {};
   roomConnection = null; roomRecovery = null; pendingLiveAnswer = null;
 }
@@ -461,22 +624,183 @@ window.addEventListener('online', () => {
   if (view === 'host' || view === 'player' || (view === 'join' && roomRecovery)) retryRoom();
 });
 function detachListenersOnly(){if(liveClock)clearInterval(liveClock);roomRefs.forEach(r=>r.ref.off('value',r.fn));roomRefs=[]}
-function hostHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаем игру…</div>`;const code=liveRoom.code,players=Object.values(roomPlayers),status=roomPublic.status;let body='';if(status==='lobby')body=`<div class="live-lobby">${qrWithQuizCover(liveRoom.quiz, '<div class="qr-stage" id="room-qr">Загрузка QR-кода…</div>')}<div class="room-code-box"><small>КОД ИГРЫ</small><strong>${code}</strong><p>Зрители сканируют QR-код и вводят никнейм на телефоне.</p><div class="connected-count">${players.length} ${plural(players.length,'игрок подключён','игрока подключено','игроков подключено')}</div><div class="player-pills">${players.map(p=>`<span>${esc(p.nickname||'Игрок')}</span>`).join('')||'<span>Ожидаем участников…</span>'}</div><button class="button primary" data-action="live-start" ${players.length?'':'disabled'}>Начать викторину</button></div></div>`;else if(status==='question')body=`<div class="projector-question"><div class="projector-kicker">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}</div><div class="projector-timer" id="host-timer">—</div><h2>${esc(roomPublic.question||'')}</h2><div class="projector-options">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option"><b>${String.fromCharCode(65+i)}</b>${esc(x)}</div>`).join('')}</div><p class="tip">Игроки отвечают на телефонах · ответили: ${Object.values(roomAnswers).filter(a=>a&&a[roomPublic.idx]!=null).length}</p><button class="button primary" data-action="live-reveal">Показать ответы</button></div>`;else if(status==='reveal')body=`<div class="projector-question"><div class="projector-kicker">ОТВЕТ</div><h2>${esc(roomPublic.question||'')}</h2><div class="projector-options">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}"><b>${String.fromCharCode(65+i)}</b>${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><h3>Таблица лидеров</h3>${leaderboardHtml()}<div class="editor-tools"><button class="button primary" data-action="live-next">${roomPublic.idx+1>=roomPublic.total?'Завершить игру':'Следующий вопрос →'}</button>${roomPublic.idx+1<roomPublic.total?'<button class="button ghost" data-action="live-finish">Закончить игру</button>':''}</div></div>`;else body=`<div class="projector-question"><div class="result-emoji">🏆</div><h2>${status==='finished'?'Игра завершена':'Комната закрыта'}</h2><h3>Итоговая таблица</h3>${leaderboardHtml()}<button class="button secondary" data-action="home">К моим викторинам</button></div>`;return `<div class="live-head"><div><div class="eyebrow">ТРАНСЛЯЦИЯ НА ЭКРАНЕ</div><h1 class="page-title">${esc(roomPublic.title)}</h1></div><div class="room-badge">КОД <b>${code}</b></div></div><div class="live-projector panel">${body}</div><div class="live-host-footer"><span>Подключено: ${players.length}</span><div><button class="button secondary" data-action="fullscreen">На весь экран</button> <button class="button ghost" data-action="leave-live">Выйти из комнаты</button></div></div>`}
-function startHostClock(){if(liveClock)clearInterval(liveClock);if(view!=='host'||!roomPublic)return;if(roomPublic.status==='lobby'){const code=liveRoom.code,target=document.getElementById('room-qr');if(target&&window.QRCode){target.innerHTML='';new QRCode(target,{text:roomJoinUrl(code),width:250,height:250,correctLevel:QRCode.CorrectLevel.M})}return}if(roomPublic.status!=='question'||!roomIsReady())return;const tick=()=>{if(!roomPublic||roomPublic.status!=='question'||!roomIsReady())return;const left=Math.max(0,Math.ceil((roomPublic.deadline-hostClockOrigin-performance.now())/1000));const el=document.getElementById('host-timer');if(el)el.textContent=left+' сек.';if((roomPublic.votingClosed||left===0)&&performance.now()>=autoRevealRetryAt){autoRevealRetryAt=performance.now()+2000;revealLiveQuestion(true)}};tick();liveClock=setInterval(tick,500)}
+function legacyHostHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаем игру…</div>`;const code=liveRoom.code,players=Object.values(roomPlayers),status=roomPublic.status;let body='';if(status==='lobby')body=`<div class="live-lobby">${qrWithQuizCover(liveRoom.quiz, '<div class="qr-stage" id="room-qr">Загрузка QR-кода…</div>')}<div class="room-code-box"><small>КОД ИГРЫ</small><strong>${code}</strong><p>Зрители сканируют QR-код и вводят никнейм на телефоне.</p><div class="connected-count">${players.length} ${plural(players.length,'игрок подключён','игрока подключено','игроков подключено')}</div><div class="player-pills">${players.map(p=>`<span>${esc(p.nickname||'Игрок')}</span>`).join('')||'<span>Ожидаем участников…</span>'}</div><button class="button primary" data-action="live-start" ${players.length?'':'disabled'}>Начать викторину</button></div></div>`;else if(status==='question')body=`<div class="projector-question"><div class="projector-kicker">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}</div><div class="projector-timer" id="host-timer">—</div><h2>${esc(roomPublic.question||'')}</h2><div class="projector-options">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option"><b>${String.fromCharCode(65+i)}</b>${esc(x)}</div>`).join('')}</div><p class="tip">Игроки отвечают на телефонах · ответили: ${Object.values(roomAnswers).filter(a=>a&&a[roomPublic.idx]!=null).length}</p><button class="button primary" data-action="live-reveal">Показать ответы</button></div>`;else if(status==='reveal')body=`<div class="projector-question"><div class="projector-kicker">ОТВЕТ</div><h2>${esc(roomPublic.question||'')}</h2><div class="projector-options">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}"><b>${String.fromCharCode(65+i)}</b>${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><div class="editor-tools"><button class="button primary" data-action="live-next">${roomPublic.idx+1>=roomPublic.total?'Завершить игру':'Следующий вопрос →'}</button>${roomPublic.idx+1<roomPublic.total?'<button class="button ghost" data-action="live-finish">Закончить игру</button>':''}</div></div>`;else body=`<div class="projector-question"><div class="result-emoji">🏆</div><h2>${status==='finished'?'Игра завершена':'Комната закрыта'}</h2><button class="button secondary" data-action="home">К моим викторинам</button></div>`;return `<div class="live-head"><div><div class="eyebrow">ТРАНСЛЯЦИЯ НА ЭКРАНЕ</div><h1 class="page-title">${esc(roomPublic.title)}</h1></div><div class="room-badge">КОД <b>${code}</b></div></div><div class="live-projector panel">${body}</div><div class="live-host-footer"><span>Подключено: ${players.length}</span><div><button class="button secondary" data-action="fullscreen">На весь экран</button> <button class="button ghost" data-action="leave-live">Выйти из комнаты</button></div></div>`}
+function cinemaBrand() {
+  return '<div class="cinema-brand"><span class="brand-mark" aria-hidden="true">Ц</span><span>Кинотеатр <b>Центральный</b></span></div>';
+}
+function cinemaHostHtml(video = false) {
+  const { status, idx, total, options = [], correctIndex } = roomPublic;
+  const waiting = status === 'lobby' && !video, watching = status === 'lobby' && video, revealed = status === 'reveal';
+  const players = Object.keys(roomPlayers).length;
+  const last = idx + 1 >= total;
+  const controls = waiting
+    ? `<button class="button primary" data-action="live-start" ${players ? '' : 'disabled'}>Начать викторину</button>`
+    : watching ? '' : revealed ? `<button class="button primary" data-action="live-next">${last ? 'Завершить игру' : 'Следующий вопрос →'}</button>
+      ${last ? '' : '<button class="button ghost" data-action="live-finish">Закончить игру</button>'}`
+      : '<button class="button primary" data-action="live-reveal">Показать ответы</button>';
+  const toolbar = `<div class="cinema-controls">${controls}
+    <button class="button ghost" data-action="fullscreen">На весь экран</button>
+    <button class="button ghost" data-action="leave-live">Выйти из комнаты</button></div>`;
+  const cover = coverImageHtml(liveRoom.quiz, 'cinema-cover') ||
+    '<div class="cinema-cover cinema-cover-empty" aria-hidden="true">🎬</div>';
+  const lobby = `<div class="cinema-lobby">
+    <div class="cinema-lobby-title"><h1>${esc(roomPublic.title)}</h1>${cover}
+      <p class="cinema-chip">Подключились: <strong>${players}</strong> ${plural(players, 'игрок', 'игрока', 'игроков')}</p></div>
+    <div class="cinema-lobby-join"><p class="cinema-chip cinema-code">Код игры <strong>${esc(liveRoom.code)}</strong></p>
+      <div id="room-qr" class="qr-stage cinema-qr">Загрузка QR-кода…</div>
+      <p class="cinema-join-tip"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 5h4m-3 14h2"/></svg><span>Отсканируйте QR-код<br>и присоединяйтесь к игре</span></p></div>
+  </div>`;
+  const media = video ? '<div class="cinema-video-slot"></div>' :
+    roomPublic.image ? `<figure class="cinema-question-image"><img src="${esc(roomPublic.image)}" alt="Фото к вопросу"></figure>` : '';
+  const count = Object.values(roomAnswers).filter(answers => answers?.[idx] != null).length;
+  const timer = status !== 'question' || roomPublic.votingClosed ? '' : `<div class="cinema-timer" aria-label="Оставшееся время">
+    <svg viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="46"/><circle class="cinema-timer-ring" cx="52" cy="52" r="46" pathLength="100"/></svg>
+    <span id="host-timer">—</span><small>секунд</small></div>`;
+  const question = `<header class="cinema-meta"><span class="cinema-chip">Вопрос <strong>${idx + 1}</strong> из ${total}</span>
+    ${watching ? '' : `<span class="cinema-chip" id="cinema-answer-count">Ответили: <strong>${count}</strong> из ${players}</span>`}${timer}</header>
+    <div class="cinema-question ${media ? 'has-photo' : ''} ${revealed ? 'is-revealed' : ''}" style="--option-rows:${media ? options.length : Math.ceil(options.length / 2)}">${media}
+      <div class="cinema-question-copy"><h2>${esc(roomPublic.question || '')}</h2><ol class="cinema-options">
+        ${options.map((option, index) => {
+          const correct = revealed && index === correctIndex;
+          return `<li class="${correct ? 'is-correct' : ''}"><b>${String.fromCharCode(65 + index)}</b><span>${esc(option)}</span>${correct ? '<span aria-label="Правильный ответ">✓</span>' : ''}</li>`;
+        }).join('')}</ol></div></div>`;
+  return `<div class="live-projector panel cinema-stage ${waiting ? 'cinema-waiting' : 'cinema-round'}${video ? ' cinema-video-round' : ''}">
+    <div class="cinema-seats" aria-hidden="true"></div>${cinemaBrand()}${waiting ? lobby : question}${toolbar}</div>`;
+}
+function hostHtml() {
+  const status = roomPublic?.status;
+  if (status === 'finished' && liveRoom) return cinemaFinalHtml();
+  const isVideo = liveRoom?.quiz?.questions[roomPublic?.idx]?.type === 'video';
+  return liveRoom && (status === 'lobby' && roomPublic.idx < 0 ||
+    !isVideo && ['question', 'reveal'].includes(status)) ? cinemaHostHtml() : legacyHostHtml();
+}
+function startHostClock() {
+  if (liveClock) clearInterval(liveClock);
+  if (view !== 'host' || !roomPublic) return;
+  if (roomPublic.status === 'lobby') {
+    const target = document.getElementById('room-qr');
+    if (!target) return;
+    if (!window.QRCode) { target.textContent = 'QR-код недоступен. Введите код игры на телефоне.'; return; }
+    target.innerHTML = '';
+    new QRCode(target, { text: roomJoinUrl(liveRoom.code), width: 250, height: 250, correctLevel: QRCode.CorrectLevel.M });
+    return;
+  }
+  if (roomPublic.status !== 'question' || !roomIsReady()) return;
+  const tick = () => {
+    if (!roomPublic || roomPublic.status !== 'question' || !roomIsReady()) return;
+    const remaining = roomPublic.deadline - hostClockOrigin - performance.now();
+    const left = Math.max(0, Math.ceil(remaining / 1000));
+    const label = document.getElementById('host-timer');
+    if (label) {
+      const ring = label.closest('.cinema-timer');
+      label.textContent = ring ? left : left + ' сек.';
+      if (ring) {
+        ring.classList.toggle('is-low', left <= 5);
+        const percent = Math.max(0, Math.min(100, remaining / ((roomPublic.seconds || 20) * 10)));
+        ring.style.setProperty('--ring-offset', String(100 - percent));
+      }
+    }
+    if ((roomPublic.votingClosed || left === 0) && performance.now() >= autoRevealRetryAt) {
+      autoRevealRetryAt = performance.now() + 2000;
+      revealLiveQuestion(true);
+    }
+  };
+  tick();
+  liveClock = setInterval(tick, 500);
+}
+function phoneIcon(type) {
+  const paths = {
+    lobby: '<circle cx="12" cy="7" r="3"/><path d="M5 20v-3a7 7 0 0 1 14 0v3zM4 10a2.5 2.5 0 0 1 1-4m15 4a2.5 2.5 0 0 0-1-4M2 19v-3a4 4 0 0 1 3-4m17 7v-3a4 4 0 0 0-3-4"/>',
+    watching: '<rect x="3" y="10" width="13" height="10" rx="2"/><circle cx="6" cy="6" r="3"/><circle cx="13" cy="5" r="4"/><path d="m16 13 5-3v10l-5-3"/>',
+    accepted: '<circle cx="12" cy="12" r="10"/><path d="m7 12 3 3 7-7"/>'
+  };
+  return `<svg class="phone-state-icon" width="76" height="76" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[type]}</svg>`;
+}
+
+function mobileRoomHtml(state, body, footer = '') {
+  return `<div class="mobile-room" data-phone-state="${state}">
+    ${cinemaBrand()}<div data-phone-status></div>
+    <div class="phone-panel">${body}</div>${footer}
+  </div>`;
+}
+
+function phoneQuestionMeta(showTimer = false) {
+  return `<div class="phone-counter">
+    <span>Вопрос <b>${roomPublic.idx + 1}</b> из ${roomPublic.total}</span>
+    ${showTimer ? '<span id="player-timer" aria-label="Оставшееся время">— сек.</span>' : ''}
+  </div>`;
+}
+
+function phoneOptions(mine, reveal = false) {
+  return `<ol class="phone-answers">${(roomPublic.options || []).map((option, index) => {
+    const letter = `<b>${String.fromCharCode(65 + index)}</b>`;
+    const label = `<span>${esc(option)}</span>`;
+    if (!reveal) return `<li><button type="button" class="phone-answer" data-action="live-answer" data-option="${index}">${letter}${label}</button></li>`;
+    const correct = index === roomPublic.correctIndex;
+    const wrong = !correct && mine?.option != null && Number(mine.option) === index;
+    const mark = correct ? '<span aria-label="Правильный ответ">✓</span>' :
+      wrong ? '<span aria-label="Ваш неправильный ответ">×</span>' : '';
+    return `<li><div class="phone-reveal-option ${correct ? 'is-correct' : wrong ? 'is-wrong' : ''}">${letter}${label}${mark}</div></li>`;
+  }).join('')}</ol>`;
+}
+
 function playerVotingHtml() {
   const key = String(roomPublic.idx);
-  if (roomAnswers[key]) return `<div class="phone-wait">Ответ принят ✓<small>Ждём остальные ответы и ведущего…</small></div>`;
   if (pendingLiveAnswer?.key === key) {
     const message = pendingLiveAnswer.unknown ? 'Подтверждения пока нет. Дождитесь проверки ответа.' : 'Отправляем ответ…';
     return `<div class="phone-wait" role="status">${message}</div>`;
   }
-  if (roomPublic.votingClosed) return `<div class="phone-wait">Голосование закрыто</div>`;
-  if (!roomIsReady()) return `<div class="phone-wait">Ждём актуальное состояние голосования</div>`;
-  return `<div class="phone-answers">${(roomPublic.options || []).map((option, index) =>
-    `<button class="phone-answer" data-action="live-answer" data-option="${index}">${esc(option)}</button>`).join('')}</div>`;
+  if (roomPublic.votingClosed) return '<div class="phone-wait">Голосование закрыто</div>';
+  if (!roomIsReady()) return '<div class="phone-wait">Ждём актуальное состояние голосования</div>';
+  return phoneOptions();
 }
-function playerHtml(){if(!liveRoom||!roomPublic)return `<div class="panel">Подключаемся…</div>`;const status=roomPublic.status;let body='';if(status==='lobby')body=`<div class="waiting-mark">✓</div><h2>Вы в игре, ${esc(liveRoom.nickname)}!</h2><p>Ведущий скоро запустит викторину. Смотрите на большой экран.</p><div class="waiting-dots">Ожидаем начало<span>•••</span></div>`;else if(status==='question')body=`<div class="phone-counter">ВОПРОС ${roomPublic.idx+1} ИЗ ${roomPublic.total}<span id="player-timer">— сек.</span></div><h2 class="phone-question">${esc(roomPublic.question||'')}</h2>${playerVotingHtml()}`;else if(status==='reveal'){const mine=roomAnswers?.[roomPublic.idx],correct=mine&&Number(mine.option)===Number(roomPublic.correctIndex);body=`<div class="projector-kicker">${correct?'ВЕРНО! +1000':'ВОПРОС ЗАВЕРШЁН'}</div><h2>${esc(roomPublic.question||'')}</h2><div class="phone-answer-reveal">${(roomPublic.options||[]).map((x,i)=>`<div class="projector-option ${i===roomPublic.correctIndex?'is-correct':''}">${esc(x)} ${i===roomPublic.correctIndex?'✓':''}</div>`).join('')}</div><h3>Таблица лидеров</h3>${leaderboardHtml()}<p class="tip">Следующий вопрос появится после команды ведущего.</p>`}else body=`<div class="result-emoji">🏁</div><h2>Игра окончена</h2><p>${esc(liveRoom.nickname)}, ваш счёт: <b>${livePlayerScore()}</b></p>${leaderboardHtml()}`;return `<div class="phone-game"><div class="phone-brand">ЦЕНТРАЛЬНЫЙ <span>№ ${liveRoom.code}</span></div><div class="panel phone-panel">${body}</div><button class="button ghost" data-action="leave-live">Выйти из игры</button></div>`}
-function joinHtml(){if(roomRecovery?.role==='host')return `<div class="join-wrap"><a class="back-link" href="#" data-action="leave-live">← К викторинам</a><h1 class="page-title">Возврат в комнату ${esc(roomRecovery.code)}</h1></div>`;return `<div class="join-wrap"><div class="eyebrow">ИГРА В ЗАЛЕ</div><h1 class="page-title">Подключиться к викторине</h1><p class="subhead">Отсканируйте QR-код на экране или введите код игры. Придумайте никнейм — под ним вы появитесь в таблице лидеров.</p><div class="panel join-panel"><div class="field"><label>Код игры</label><input id="room-code" inputmode="numeric" placeholder="Например, 482193" maxlength="6" value="${(roomRecovery?.code || new URLSearchParams(location.hash.slice(1)).get('room') || '').replace(/\D/g, '').slice(0,6)}"></div><div class="field"><label>Ваш никнейм</label><input id="player-name" value="${esc(roomRecovery?.nickname || '')}" maxlength="20" placeholder="Например, Киноман"></div><button class="button primary" style="width:100%" data-action="join-live">Войти в игру →</button><p class="tip" style="margin-top:13px">Никнейм виден ведущему и другим участникам.</p></div></div>`}
+
+function playerHtml() {
+  const exit = '<details class="phone-exit"><summary>Выйти из игры</summary><button class="button ghost" data-action="leave-live">Подтвердить выход</button></details>';
+  if (!liveRoom || !roomPublic) return mobileRoomHtml('connecting', '<p class="phone-wait">Подключаемся…</p>', exit);
+  const { status, idx, correctIndex, videoMode, videoPhase, image } = roomPublic;
+  const mine = roomAnswers?.[idx];
+  const score = `<span class="phone-score">Ваш счёт: <strong>${livePlayerScore()}</strong></span>`;
+  if (status === 'lobby') {
+    if (videoPhase === 'watching') return mobileRoomHtml('watching', `${phoneQuestionMeta()}
+      <div class="phone-message">${phoneIcon('watching')}<h2>Смотрите на большой экран</h2>
+        <p>${videoMode === 'B' ? 'Голосование откроется с началом видео.' : 'Голосование откроется после просмотра.'}</p></div>`, exit);
+    return mobileRoomHtml('lobby', `<div class="phone-message">${phoneIcon('lobby')}
+      <h2>Вы в игре, ${esc(liveRoom.nickname)}!</h2><p>Ожидаем начала викторины.</p></div>`, exit);
+  }
+  if (status === 'finished') return phoneFinalHtml(exit);
+  const photo = !videoMode && image ? `<img class="phone-question-image" src="${esc(image)}" alt="Фото к вопросу">` : '';
+  const question = `${photo}<h2 class="phone-question">${esc(roomPublic.question || '')}</h2>`;
+  if (status === 'reveal') {
+    const correct = mine && Number(mine.option) === Number(correctIndex);
+    const pending = !mine && !roomIsReady();
+    const result = pending ? 'Проверяем ваш ответ' : correct ? 'Верно! +1000' : mine ? 'Ваш ответ неверный' : 'Ответ пропущен';
+    return mobileRoomHtml(correct ? 'correct' : mine ? 'incorrect' : pending ? 'checking' : 'skipped',
+      `${phoneQuestionMeta()}${question}${phoneOptions(mine, true)}
+        <p class="phone-result">${result} · ${score}</p>`, exit);
+  }
+  if (mine) return mobileRoomHtml('accepted', `${phoneQuestionMeta()}
+    <div class="phone-message phone-wait" role="status">${phoneIcon('accepted')}<h2>Ответ принят!</h2><p>Ожидаем остальных игроков.</p></div>`, exit);
+  return mobileRoomHtml(videoMode ? 'video-vote' : 'question',
+    `${phoneQuestionMeta(roomIsReady() && !roomPublic.votingClosed)}
+      ${videoMode === 'B' ? '<p class="video-phone-hint">Смотрите на большой экран · отвечайте ниже</p>' : ''}
+      ${question}${playerVotingHtml()}<div class="phone-score-line">${score}</div>`, exit);
+}
+
+function joinHtml() {
+  if (roomRecovery?.role === 'host') return `<div class="join-wrap"><a class="back-link" href="#" data-action="leave-live">← К викторинам</a><h1 class="page-title">Возврат в комнату ${esc(roomRecovery.code)}</h1></div>`;
+  const linkedCode = (new URLSearchParams(location.hash.slice(1)).get('room') || '').replace(/\D/g, '').slice(0, 6);
+  const code = roomRecovery?.code || linkedCode;
+  const input = `<label for="room-code">Код игры</label><input id="room-code" inputmode="numeric" placeholder="Например, 482193" maxlength="6" value="${esc(code)}">`;
+  return mobileRoomHtml('join', `<div class="phone-join">
+    <h1>Подключиться к викторине</h1>
+    <p>${linkedCode ? 'Введите никнейм, чтобы присоединиться.' : 'Введите код с экрана ведущего и свой никнейм.'}</p>
+    <div class="phone-join-fields">
+      ${linkedCode ? `<details class="phone-join-code"><summary>Код игры <b>${esc(code)}</b></summary>${input}</details>` : input}
+      <label for="player-name">Никнейм</label><input id="player-name" value="${esc(roomRecovery?.nickname || '')}" maxlength="20" placeholder="Ваш никнейм" autocomplete="nickname">
+      <button class="phone-join-submit" type="button" data-action="join-live">Присоединиться</button>
+    </div></div>`, '<a href="#" class="phone-back" data-action="leave-live">Назад</a>');
+}
 document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='room-retry'){retryRoom();return}if(['live-start','live-reveal','live-next','live-finish','live-answer'].includes(a)&&!roomIsReady())return;if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await startLiveQuestion(0);if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer')await submitLiveAnswer(Number(el.dataset.option));if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
 /* Access bootstrap renders after Firebase restores the signed-in user. */
 function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question'||!roomIsReady())return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left+' сек.'};tick();liveClock=setInterval(tick,500)}
@@ -487,7 +811,7 @@ questionHtml=function(q,i){
  const html=questionHtmlBeforePhoto(q,i);
  const img=q.image?'<div class="q-image-preview"><img src="'+esc(q.image)+'" alt="Фото к вопросу"><button class="question-remove" data-action="remove-image" data-index="'+i+'">Убрать фото</button></div>':'<div class="q-image-preview image-preview-empty">Фото к вопросу не добавлено</div>';
  const field='<div class="field image-question-field"><label>Фото к вопросу (необязательно)</label><div class="image-upload-row"><label class="image-upload-label">＋ Добавить фотографию<input type="file" data-image-file="'+i+'" accept="image/*"></label><span class="image-limit-note">Изображение автоматически сожмётся</span></div>'+img+'<input type="hidden" data-q-image="'+i+'" value="'+esc(q.image||'')+'"></div>';
- return html.replace('<div class="field"><label>Варианты ответа',field+'<div class="field"><label>Варианты ответа');
+ return q.type === 'video' ? html.replace('<!-- question-media -->', '<input type="hidden" data-q-image="'+i+'" value="'+esc(q.image||'')+'">') : html.replace('<!-- question-media -->',field);
 };
 var readEditorBeforePhoto=readEditor;
 readEditor=function(){const q=readEditorBeforePhoto();document.querySelectorAll('.question-item').forEach(element=>{const i=Number(element.dataset.qIndex);q.questions[i].image=element.querySelector('[data-q-image="'+i+'"]')?.value||''});return q};
@@ -516,21 +840,21 @@ document.addEventListener('change',async e=>{
   const data=await compressQuizPhoto(input.files[0]);
   if(!input.isConnected)return;
   hidden.value=data;preview.className='q-image-preview';preview.innerHTML='<img src="'+data+'" alt="Фото к вопросу"><button class="question-remove" data-action="remove-image" data-index="'+index+'">Убрать фото</button>';
+  refreshQuestionType(index, data);
   toast('Фото добавлено к вопросу');
  }catch(err){if(input.isConnected){input.value='';preview.className='q-image-preview image-preview-empty';preview.textContent='Фото не добавлено'}toast(err.message||'Не удалось обработать фото')}
  finally{input.dataset.processing=''}
 });
 document.addEventListener('click',e=>{
  const remove=e.target.closest('[data-action="remove-image"]');
- if(remove){const item=remove.closest('.question-item'),idx=remove.dataset.index;item.querySelector('[data-q-image="'+idx+'"]').value='';const input=item.querySelector('[data-image-file="'+idx+'"]');if(input)input.value='';const preview=item.querySelector('.q-image-preview');preview.className='q-image-preview image-preview-empty';preview.textContent='Фото к вопросу не добавлено'}
+ if(remove){const item=remove.closest('.question-item'),idx=remove.dataset.index;item.querySelector('[data-q-image="'+idx+'"]').value='';const input=item.querySelector('[data-image-file="'+idx+'"]');if(input)input.value='';const preview=item.querySelector('.q-image-preview');preview.className='q-image-preview image-preview-empty';preview.textContent='Фото к вопросу не добавлено';refreshQuestionType(idx, '')}
 });
 var renderBeforePhotos=render;
 render=function(){
  renderBeforePhotos();
  let src='',target=null;
  if(view==='play'&&activeQuiz&&activeQuiz.questions[gameIndex]){src=activeQuiz.questions[gameIndex].image||'';target=document.querySelector('.play-question')}
- else if(view==='host'&&roomPublic?.image){src=roomPublic.image;target=document.querySelector('.projector-question h2')}
- else if(view==='player'&&roomPublic?.image){src=roomPublic.image;target=document.querySelector(roomPublic.status==='question'?'.phone-question':'.phone-panel h2')}
+ else if(view==='host'&&roomPublic?.image&&!document.querySelector('.cinema-stage')){src=roomPublic.image;target=document.querySelector('.projector-question h2')}
  if(src&&target){const img=document.createElement('img');img.className='question-image';img.src=src;img.alt='Фото к вопросу';target.insertAdjacentElement('afterend',img)}
 };
 var saveQuizBeforePhoto=saveQuiz;
@@ -720,7 +1044,11 @@ function watchHostRoom(){
  roomConnection = { public: false, answer: true };
  watchRoomState(base);
  watchRef(base.child('players'),s=>{roomPlayers=s.val()||{};render()});
- watchRef(base.child('answers'),s=>{roomAnswers=s.val()||{}})
+ watchRef(base.child('answers'),s=>{
+  roomAnswers=s.val()||{};
+  const counter=document.querySelector('#cinema-answer-count strong');
+  if(counter && roomPublic) counter.textContent=Object.values(roomAnswers).filter(answers=>answers?.[roomPublic.idx]!=null).length;
+ })
 }
 function watchPlayerRoom(){
  detachListenersOnly();const base=firebaseDb.ref('rooms/'+liveRoom.code);
@@ -869,18 +1197,86 @@ function rankLivePlayers(players) {
   return { ...player, place };
  });
 }
-function leaderboardHtml(){
- const list = roomPublic?.leaderboard || [];
- if (!list.length) return '<div class="leaderboard"><p class="tip">Пока нет игроков</p></div>';
- const number = new Intl.NumberFormat('ru', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
- const header = '<div class="leader-row leader-header"><span>Место</span><span>Игрок</span><span>Баллы</span><span>Время</span></div>';
- const rows = list.map((player, index) => {
-  const time = player.correctTimeMs == null ? '—' : number.format(player.correctTimeMs / 1000) + ' с';
-  return '<div class="leader-row"><span class="leader-rank">' + (player.place ?? index + 1) +
-   '</span><b>' + esc(player.nickname || 'Игрок') + '</b><strong>' + Number(player.score || 0) +
-   '</strong><span class="leader-time">' + time + '</span></div>';
- });
- return '<div class="leaderboard live-leaderboard">' + header + rows.join('') + '</div>';
+function leaderboardHtml(list = roomPublic?.leaderboard || [], nickname) {
+ if (!list.length) return '<p class="final-empty">Пока нет игроков</p>';
+ return `<div class="final-table-wrap" tabindex="0" role="region" aria-label="Итоговый рейтинг">
+   <table class="live-leaderboard results-table">
+    <thead><tr><th scope="col">Место</th><th scope="col">Игрок</th><th scope="col">Баллы</th><th scope="col">Время</th></tr></thead>
+    <tbody>${list.map(player => {
+      const own = player.nickname === nickname;
+      return `<tr class="${own ? 'is-self' : ''}" ${own ? 'aria-current="true"' : ''}>
+        <td>${player.place ?? '—'}</td><th scope="row">${esc(player.nickname || 'Игрок')}</th>
+        <td>${Number(player.score || 0)}</td><td>${finalAnswerTime(player.correctTimeMs)}</td></tr>`;
+    }).join('')}</tbody></table></div>`;
+}
+
+const finalTimeFormat = new Intl.NumberFormat('ru', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+function finalAnswerTime(ms) {
+ return Number.isFinite(ms) ? finalTimeFormat.format(ms / 1000) + ' с' : '—';
+}
+
+function podiumHtml(list) {
+ const groups = [2, 1, 3].map(place => ({ place, players: list.filter(player => player.place === place) }))
+   .filter(group => group.players.length);
+ if (!groups.length) return '';
+ return `<section class="final-podium" aria-label="Пьедестал">
+   ${groups.map(({ place, players }) => `<div class="final-tier" data-place="${place}">
+     <span class="final-medal" aria-label="Место ${place}">${place}</span>
+     <ul>${players.slice(0, 2).map(player => `<li>${esc(player.nickname)}</li>`).join('')}</ul>
+     ${players.length > 2 ? `<span class="final-tie">Ещё ${players.length - 2} на этом месте</span>` : ''}
+     <strong>${Number(players[0].score || 0)} баллов</strong>
+   </div>`).join('')}</section>`;
+}
+
+const finalCeremonyRooms = new Set();
+let finalCeremony = { code: null, status: null, started: null };
+
+function updateFinalCeremony() {
+ const code = liveRoom?.code, status = roomPublic?.status;
+ const sameRoom = code === finalCeremony.code;
+ let started = sameRoom && status === 'finished' ? finalCeremony.started : null;
+ if (sameRoom && finalCeremony.status === 'reveal' && status === 'finished' && !finalCeremonyRooms.has(code)) {
+   finalCeremonyRooms.add(code);
+   started = performance.now();
+ }
+ finalCeremony = { code, status, started };
+}
+
+function cinemaFinalHtml() {
+ const list = roomPublic.leaderboard || [];
+ const elapsed = finalCeremony.started == null ? Infinity : (performance.now() - finalCeremony.started) / 1000;
+ const animated = elapsed < 5.7;
+ return `<div class="live-projector panel cinema-stage cinema-final ${animated ? 'with-ceremony' : ''}"
+      ${animated ? `style="--final-elapsed:${-elapsed}s"` : ''}>
+   <div class="cinema-seats" aria-hidden="true"></div>${cinemaBrand()}
+   <h1 class="final-title">Итоги игры</h1>
+   <div class="cinema-final-results">
+     ${podiumHtml(list)}
+     <section class="final-list" aria-label="Лучшие 10 игроков">${leaderboardHtml(list.slice(0, 10))}</section>
+   </div>
+   <footer class="final-footer">
+     ${list.length ? '<p>Поздравляем победителей!</p>' : ''}
+     <div class="cinema-controls"><button class="button ghost" data-action="fullscreen">На весь экран</button>
+       <button class="button primary" data-action="leave-live">К моим викторинам</button></div>
+   </footer></div>`;
+}
+
+function phoneFinalHtml(exit) {
+ const list = roomPublic.leaderboard || [];
+ const nickname = liveRoom.nickname;
+ const own = list.find(player => player.nickname === nickname);
+ const score = own ? Number(own.score || 0) : livePlayerScore();
+ const correct = score / 1000;
+ return mobileRoomHtml('finished', `<h2 class="final-title">Итоги игры</h2>
+   <dl class="phone-final-personal" aria-label="Ваш результат">
+     <div><dt>Ваше место</dt><dd>${own?.place != null ? `${own.place} из ${list.length}` : '—'}</dd></div>
+     <div><dt>Баллы</dt><dd data-final-score>${score}</dd></div>
+     <div><dt>Правильные ответы</dt><dd>${Number.isInteger(correct) && correct >= 0 ? correct : '—'}</dd></div>
+     <div><dt>Время правильных ответов</dt><dd>${finalAnswerTime(own?.correctTimeMs)}</dd></div>
+   </dl>
+   ${podiumHtml(list)}
+   ${leaderboardHtml(list, nickname)}
+   <p class="phone-final-thanks">Спасибо за игру!</p>`, exit);
 }
 async function openRoomFromHash(canHost, roleUnavailable = false) {
  const params = new URLSearchParams(location.hash.slice(1)), code = params.get('room'), hostCode = params.get('host');

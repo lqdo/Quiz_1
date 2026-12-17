@@ -62,7 +62,7 @@ async function main() {
     let frame=0; const timer=setInterval(()=>{context.fillStyle=++frame%2?'#b63c47':'#e8c477';context.fillRect(0,0,160,90)},70);
     recorder.start(); await new Promise(resolve=>setTimeout(resolve,2200)); recorder.stop(); await stopped;
     clearInterval(timer); stream.getTracks().forEach(track=>track.stop());
-    window.testMp4=new File(chunks,'cinemaquiz-test.mp4',{type:'video/mp4'});
+    window.testMp4=new File(chunks,'nebesny-gorod.mp4',{type:'video/mp4'});
   })()`);
   await evaluate("document.querySelector('[data-action=new]').click()");
   assert.equal(await evaluate("editorSection==='settings' && !!document.querySelector('label[for=quiz-title]')"), true);
@@ -99,6 +99,10 @@ async function main() {
   await evaluate("window.videoFixture=structuredClone(quizzes.find(q=>q.title==='Video Engine Test')); window.legacyFixture=sampleQuiz();");
   await require('./editor-workspace.cjs')({ evaluate, waitFor, cdp, getDrag: () => interceptedDrag, profile, fs });
   await require('./room-recovery.cjs')({ evaluate, waitFor });
+  await require('./cinema-screen.cjs')({ evaluate, waitFor, cdp, profile, fs });
+  await require('./video-cinema-screen.cjs')({ evaluate, waitFor, cdp, profile, fs });
+  await require('./mobile-player.cjs')({ evaluate, waitFor, cdp, profile, fs });
+  await require('./final-screens.cjs')({ evaluate, waitFor, cdp });
   for (const mode of ['A', 'B', 'C', 'D']) {
     await evaluate(`(async()=>{
       detachRoom(); const quiz=structuredClone(window.videoFixture);quiz.questions[0].video.mode='${mode}';
@@ -120,6 +124,7 @@ async function main() {
     assert.equal(await evaluate("roomPublic.status"), 'lobby');
     assert.equal(await evaluate("roomPublic.votingStartedAt"), null);
     assert.equal(await evaluate("roomPublic.options.length"), 0);
+    assert.equal(await evaluate("document.querySelector('.cinema-video-round').dataset.videoLayout==='full' && !document.querySelector('.cinema-timer') && !document.querySelector('.cinema-video-tools').open"), true);
     assert.equal(await evaluate("JSON.stringify(roomPublic).includes('provider') || JSON.stringify(roomPublic).includes('blob:')"), false);
     assert.equal(await evaluate("playerHtml().includes('Смотрите на большой экран') && !playerHtml().includes('<video')"), true);
     if (mode === 'D') assert.equal(await evaluate("roomPublic.question"), '');
@@ -129,6 +134,7 @@ async function main() {
       assert.equal(await evaluate("document.querySelector('.video-stage video').paused"), false);
     }
     await waitFor("roomPublic.status === 'question' && document.querySelector('.video-stage video').paused", mode + ' completed and voting');
+    assert.equal(await evaluate("document.querySelector('.cinema-video-round').dataset.videoLayout==='split' && !!document.querySelector('.cinema-timer')"), true);
     await waitFor("document.getElementById('test-phone').contentDocument.querySelectorAll('.phone-answer').length===4", 'phone voting opens');
     assert.equal(await evaluate('CinemaQuizLocalTest.metrics.writes'), 1, 'only the voting boundary is written, no playback progress writes');
     assert.equal(await evaluate("roomPublic.options.length"), 4);
@@ -170,8 +176,9 @@ async function main() {
       await evaluate("document.querySelector('[data-action=live-reveal]').click()");
     }
     await waitFor("roomPublic.status==='reveal'", mode + ' reveal');
+    assert.equal(await evaluate("document.querySelectorAll('.cinema-options .is-correct').length===1 && !document.querySelector('.cinema-timer')"), true);
     assert.equal(await evaluate("roomPublic.idx === 0 && !!document.querySelector('[data-action=live-next]')"), true);
-    await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'same host and phone ranking');
+    await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-reveal-option.is-correct') && !document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')", 'phone shows revealed option and personal score');
     if (mode === 'B') assert.equal(await evaluate("roomPublic.leaderboard[0].score === 1000 && roomPublic.leaderboard[0].correctTimeMs >= 0"), true);
     await evaluate("document.querySelector('[data-video-command=answer]').click()");
     await waitFor("document.querySelector('.video-stage video')?.readyState>=2", mode + ' answer loaded');
@@ -180,6 +187,7 @@ async function main() {
     await evaluate("document.querySelector('[data-video-command=pause]').click();document.querySelector('[data-video-command=layout]').click()");
     assert.equal(await evaluate("document.querySelector('.live-projector').dataset.videoLayout"), 'split');
     // Browser fullscreen survives room snapshots.
+    await evaluate("document.querySelector('.cinema-video-tools').open=true");
     const point = await evaluate("(()=>{const button=document.querySelector('[data-video-command=fullscreen]');button.scrollIntoView();const r=button.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2}})()");
     await cdp('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', clickCount: 1, ...point });
     await cdp('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...point });
@@ -195,7 +203,7 @@ async function main() {
     assert.equal(await evaluate("!!document.querySelector('.video-stage') || !!roomPublic.videoPhase || !!roomPublic.videoMode"), false);
     if (mode === 'D') {
       await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false)");
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-counter')?.textContent.includes('ВОПРОС 3 ИЗ 3')", 'phone resyncs to current question');
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-counter')?.textContent.includes('Вопрос 3 из 3')", 'phone resyncs to current question');
       await evaluate("document.getElementById('test-phone').contentDocument.querySelectorAll('.phone-answer')[liveRoom.quiz.questions[2].correct].click()");
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-wait')?.textContent.includes('Ответ принят')", 'answer on resumed question is confirmed');
       await waitFor("roomPublic.idx===2 && roomPublic.status==='reveal'", 'ordinary question auto-reveals at deadline');
@@ -204,15 +212,21 @@ async function main() {
       await waitFor("roomPublic.status==='finished'", 'host finishes after reveal');
       await waitFor("document.getElementById('test-phone').contentDocument.querySelector('[data-room-status=room-unavailable]')", 'phone stays offline during finish');
       await evaluate("document.getElementById('test-phone').contentWindow.CinemaQuizLocalTest.setOffline(false)");
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel h2')?.textContent==='Игра окончена' && document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'same final host and phone ranking');
+      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel h2')?.textContent==='Итоги игры' && document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'same final host and phone ranking');
       await evaluate(`{
         const frame = document.getElementById('test-phone');
         frame.hidden = false;
         frame.style.width = '320px';
+        frame.contentDocument.documentElement.dataset.beforeReload = 'true';
         frame.contentWindow.location.reload();
       }`);
-      await waitFor("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel h2')?.textContent==='Игра окончена' && document.getElementById('test-phone').contentDocument.querySelector('.live-leaderboard')?.textContent===document.querySelector('.live-leaderboard').textContent", 'final ranking survives reconnect');
-      assert.equal(await evaluate("document.getElementById('test-phone').contentDocument.querySelector('.phone-panel > p > b')?.textContent"), '1000');
+      await waitFor(`(() => {
+        const doc = document.getElementById('test-phone').contentDocument;
+        return doc.documentElement && !doc.documentElement.dataset.beforeReload &&
+          doc.querySelector('.phone-panel h2')?.textContent === 'Итоги игры' &&
+          doc.querySelector('.live-leaderboard')?.textContent === document.querySelector('.live-leaderboard').textContent;
+      })()`, 'final ranking survives reconnect');
+      assert.equal(await evaluate("document.getElementById('test-phone').contentDocument.querySelector('[data-final-score]')?.textContent"), '1000');
       assert.equal(await evaluate(`(() => {
         const doc = document.getElementById('test-phone').contentDocument;
         const table = doc.querySelector('.live-leaderboard');
@@ -255,8 +269,8 @@ async function main() {
   await evaluate("document.querySelector('[data-video-command=skip]').click()");
   await waitFor("roomPublic.status==='question'", 'voting fallback after media failure');
   await evaluate("setView('home')");
-  assert.equal(await evaluate("document.querySelectorAll('.stat-card').length"), 2);
-  assert.equal(await evaluate("document.querySelector('.section-heading small')===null && !document.querySelector('[data-action=open-settings]')"), true);
+  assert.equal(await evaluate("!!document.querySelector('.catalog-table tbody tr') && !document.querySelector('.stat-card')"), true);
+  assert.equal(await evaluate("[...document.querySelectorAll('.catalog-count')].every(cell=>/^\\d+$/.test(cell.lastChild.textContent.trim())) && !document.querySelector('[data-action=open-settings]')"), true);
   assert.equal(await evaluate("document.getElementById('profile-admin').hidden"), true);
   await evaluate("setView('admin')"); assert.equal(await evaluate('view'), 'home');
   await evaluate("detachRoom();CinemaQuizLocalTest.signIn({uid:'test-root',email:'admin@kvizarium-b6b9d.firebaseapp.com',isAnonymous:false})");
@@ -298,7 +312,7 @@ async function main() {
   await evaluate(`(async()=>{liveRoom={code:'final-test',uid:'${authorUid}',role:'host',quiz:window.legacyFixture};roomPublic={status:'reveal',idx:2,total:3,options:[],leaderboard:[],title:'Final'};await CinemaQuizLocalTest.db.collection('rooms').doc('final-test').set({hostUid:'${authorUid}',public:roomPublic});watchHostRoom();setView('host')})()`);
   assert.equal(await evaluate("document.querySelectorAll('[data-action=live-next]').length===1 && !document.querySelector('[data-action=live-finish]') && document.querySelector('[data-action=live-next]').textContent==='Завершить игру'"), true);
   await evaluate("document.querySelector('[data-action=live-next]').click()");
-  await waitFor("roomPublic.status==='finished' && document.querySelector('.projector-question').textContent.includes('Итоговая таблица')", 'completion shows results');
+  await waitFor("roomPublic.status==='finished' && document.querySelector('.cinema-final .final-title')?.textContent==='Итоги игры'", 'completion shows results');
   // Autoplay is saved in the editor and starts only the question, never the preview/answer/preload.
   await evaluate("detachRoom();setView('home');startEdit(window.videoFixture.id);document.querySelector('[data-video-setting=autoplay]').checked=true;window.autoplayQuiz=readEditor();window.autoplayQuiz.questions[0].video.volume=0;window.autoplayQuiz.questions[0].video.end=1.8;saveQuiz()");
   await waitFor("view==='editor' && quizzes.find(q=>q.id===window.videoFixture.id).questions[0].video.autoplay===true", 'autoplay saved');

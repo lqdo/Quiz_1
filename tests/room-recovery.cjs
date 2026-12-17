@@ -45,7 +45,7 @@ module.exports = async function ({ evaluate, waitFor }) {
     document.getElementById('recovery').contentWindow.location.reload();
     return CinemaQuizLocalTest.read('rooms/271828').public;
   })()`);
-  await waitFor(`${doc}.querySelector('.live-leaderboard')?.textContent.includes('1000') && !${doc}.querySelector('[data-room-status]')`, 'host restores revealed ranking');
+  await waitFor(`${doc}.querySelector('.live-leaderboard') === null && !${doc}.querySelector('[data-room-status]')`, 'host restores reveal without a ranking');
   assert.deepEqual(await evaluate("CinemaQuizLocalTest.read('rooms/271828').public"), saved);
   await evaluate("localStorage.removeItem('kviz_host_271828'); document.getElementById('recovery').src='/?restore=missing#host=271828'");
   await waitFor(`${doc}.querySelector('[data-room-status=room-snapshot]')`, 'missing snapshot actionable message');

@@ -93,9 +93,9 @@
       closeProfile(true);
     }
   });
-  profileAdmin.onclick = () => { closeProfile(true); window.setView('admin'); };
+  profileAdmin.onclick = () => { if (leaveEditorAllowed()) { closeProfile(true); window.setView('admin'); } };
   document.getElementById('profile-data').onclick = () => { closeProfile(true); window.openAdminDataTools(); };
-  document.getElementById('profile-logout').onclick = () => { closeProfile(true); window.adminLogout(); };
+  document.getElementById('profile-logout').onclick = () => { if (leaveEditorAllowed()) { closeProfile(true); window.adminLogout(); } };
 
   function setBodyRole() {
     const signedIn = isEditor();

@@ -2,14 +2,68 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#180f11" />
+  <script>
+    (() => {
+      const themeColors = { dark: '#180f11', light: '#f7f2ed' };
+      const storageKey = 'cinemaquiz-theme';
+      const validColor = (value, fallback) => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value) ? value : fallback;
+      function normalizeQuizTheme(value) {
+        const mode = value?.mode;
+        if (mode === 'custom') {
+          return { mode, accent: validColor(value.accent, '#8055a5'), background: validColor(value.background, '#d9c8ea') };
+        }
+        return { mode: mode === 'light' || mode === 'dark' ? mode : 'site' };
+      }
+
+      let siteTheme = 'dark';
+      let quizTheme = { mode: 'site' };
+      function applyTheme() {
+        const root = document.documentElement;
+        const { mode, accent, background } = quizTheme;
+        const theme = mode === 'site' ? siteTheme : mode === 'custom' ? 'light' : mode;
+        root.dataset.theme = theme;
+        if (mode === 'site') delete root.dataset.quizTheme;
+        else root.dataset.quizTheme = mode;
+        for (const [property, color] of [['--quiz-accent', accent], ['--quiz-background', background]]) {
+          if (color) root.style.setProperty(property, color);
+          else root.style.removeProperty(property);
+        }
+        document.querySelector('meta[name="theme-color"]').content = themeColors[theme];
+      }
+      try {
+        const saved = localStorage.getItem(storageKey);
+        if (Object.hasOwn(themeColors, saved)) siteTheme = saved;
+      } catch {}
+      window.CinemaQuizTheme = {
+        normalize: normalizeQuizTheme,
+        setQuiz(value) {
+          const next = normalizeQuizTheme(value);
+          if (next.mode === quizTheme.mode && next.accent === quizTheme.accent && next.background === quizTheme.background) return;
+          quizTheme = next;
+          applyTheme();
+        }
+      };
+      applyTheme();
+      document.addEventListener('DOMContentLoaded', () => {
+        const select = document.getElementById('site-theme');
+        select.value = siteTheme;
+        select.addEventListener('change', () => {
+          if (!Object.hasOwn(themeColors, select.value)) return;
+          siteTheme = select.value;
+          applyTheme();
+          try { localStorage.setItem(storageKey, siteTheme); } catch {}
+        });
+      });
+    })();
+  </script>
   <meta name="description" content="Кинотеатр «Центральный» приглашает играть в общие викторины в зале и на телефоне" />
   <title>Кинотеатр «Центральный» — викторины</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=centralny-4" />
+  <link rel="stylesheet" href="styles.css?v=centralny-25" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js" defer></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js" defer></script>
@@ -26,29 +80,42 @@
     };
   </script>
 </head>
-<body>
+<body class="quiz-guest">
   <div class="app-shell">
-    <aside class="sidebar" id="sidebar">
+    <header class="topbar">
       <a class="brand" href="#" data-action="home"><span class="brand-mark">Ц</span><span class="brand-name"><small>КИНОТЕАТР</small><b>ЦЕНТРАЛЬНЫЙ</b></span></a>
-      <div class="workspace-label">ОНЛАЙН-ВИКТОРИНЫ</div>
-      <nav class="nav">
-        <button class="nav-item active" data-action="home"><span class="nav-icon">▦</span>Мои викторины</button>
-        <button class="nav-item" data-action="join"><span class="nav-icon">↗</span>Войти в игру</button>
-        <button class="nav-item" data-action="library"><span class="nav-icon">▤</span>Шаблоны</button>
+      <nav class="nav" aria-label="Основная навигация">
+        <button class="nav-item" data-action="home"><span class="nav-icon" aria-hidden="true">▦</span>Мои викторины</button>
+        <button class="nav-item" data-action="join"><span class="nav-icon" aria-hidden="true">↗</span>Войти в игру</button>
       </nav>
-      <div class="sidebar-bottom">
-        <div class="help-card"><span class="help-spark">✦</span><b>Играем вместе</b><p>Создайте викторину для гостей кинотеатра.</p><button class="text-button" data-action="join">Подключиться к игре <span>→</span></button></div>
-        <div class="profile"><div class="avatar">Ц</div><div><b>Гость кинотеатра</b><small>Подключение к игре</small></div><button class="text-button" onclick="showAdminLogin()">Вход</button></div>
+      <div class="top-actions" id="top-actions">
+        <label class="site-theme-control" for="site-theme"><span>Тема</span>
+          <select id="site-theme" aria-label="Тема сайта">
+            <option value="dark">Тёмная</option>
+            <option value="light">Светлая</option>
+          </select>
+        </label>
+        <button class="text-button profile-login" type="button" onclick="showAdminLogin()">Вход</button>
+        <details class="profile" id="site-profile" hidden>
+          <summary aria-label="Профиль"><span class="avatar" aria-hidden="true"></span><span class="profile-chevron" aria-hidden="true">▾</span></summary>
+          <div class="profile-menu">
+            <div class="profile-identity"><b></b><small></small></div>
+            <button type="button" class="profile-action" id="profile-admin" hidden>Управление авторами</button>
+            <button type="button" class="profile-action" id="profile-data">Импорт / экспорт</button>
+            <button type="button" class="profile-action" id="profile-logout">Выйти</button>
+          </div>
+        </details>
       </div>
-    </aside>
+    </header>
     <main class="main-area">
-      <header class="topbar"><button class="mobile-menu" data-action="menu">☰</button><div class="crumb">Кинотеатр «Центральный» <span>/</span> <b id="crumb-current">Мои викторины</b></div><div class="top-actions"><button class="icon-button" title="Помощь">?</button><div class="avatar small-avatar">Ц</div></div></header>
       <section id="app" class="content"></section>
     </main>
   </div>
   <div id="toast" class="toast" aria-live="polite"></div>
   <div id="modal-root"></div>
-  <script src="app.js?v=centralny-5" defer></script>
-  <script src="admin-access.js?v=2" defer></script>
+  <script src="app.js?v=centralny-22" defer></script>
+  <script src="video-engine.js?v=9" defer></script>
+  <script src="quiz-permissions.js?v=1" defer></script>
+  <script src="admin-access.js?v=7" defer></script>
 </body>
 </html>

@@ -174,6 +174,8 @@ function editorHtml() {
     <div class="editor-settings-options"><div>${quizThemeFields(q.theme)}</div><div>
       <div class="switch-row"><label for="shuffle">Перемешать вопросы</label><input id="shuffle" class="switch" type="checkbox" ${q.shuffle ? 'checked' : ''}></div>
       <div class="switch-row"><label for="show-explanation">Показывать объяснение</label><input id="show-explanation" class="switch" type="checkbox" ${q.showExplanation !== false ? 'checked' : ''}></div>
+      <div class="switch-row"><label for="auto-next">Автоматически переходить к следующему вопросу</label><input id="auto-next" class="switch" type="checkbox" ${q.autoNext === true ? 'checked' : ''}></div>
+      <p class="tip">При автопереходе следующий вопрос открывается через 6 секунд после показа ответа.</p>
       <button class="button secondary" data-action="export-one">Экспортировать .json</button>
     </div></div>
   </section>`;
@@ -222,12 +224,13 @@ function readEditor() {
     questions[index] = { ...questions[index], text: element.querySelector(`[data-q-text="${index}"]`)?.value.trim() || '', options, correct: Number(element.querySelector(`[data-correct="${index}"]:checked`)?.value ?? 0), seconds: Number(element.querySelector(`[data-seconds="${index}"]`)?.value || 20), explanation: element.querySelector(`[data-explanation="${index}"]`)?.value.trim() || '' };
   });
   const themeSelect = document.getElementById('quiz-theme');
+  const autoNext = document.getElementById('auto-next')?.checked ?? editing.autoNext === true;
   const theme = CinemaQuizTheme.normalize(themeSelect ? {
     mode: themeSelect.value,
     accent: document.getElementById('quiz-theme-accent').value,
     background: document.getElementById('quiz-theme-background').value
   } : editing.theme);
-  return { ...editing, id: editing.id || crypto.randomUUID(), title: (document.getElementById('quiz-title')?.value ?? editing.title ?? '').trim(), description: document.getElementById('quiz-desc')?.value.trim() ?? editing.description ?? '', category: editing.category || 'Общие знания', icon: editing.icon || defaultQuizIcon, shuffle: document.getElementById('shuffle')?.checked ?? editing.shuffle ?? false, showExplanation: document.getElementById('show-explanation')?.checked ?? (editing.showExplanation !== false), theme, questions, created: editing.created || Date.now() };
+  return { ...editing, id: editing.id || crypto.randomUUID(), title: (document.getElementById('quiz-title')?.value ?? editing.title ?? '').trim(), description: document.getElementById('quiz-desc')?.value.trim() ?? editing.description ?? '', category: editing.category || 'Общие знания', icon: editing.icon || defaultQuizIcon, shuffle: document.getElementById('shuffle')?.checked ?? editing.shuffle ?? false, showExplanation: document.getElementById('show-explanation')?.checked ?? (editing.showExplanation !== false), autoNext, theme, questions, created: editing.created || Date.now() };
 }
 function startEdit(id=null){pendingCoverUpload=null;selectedQuestionIndex=0;editorSection=id?'questions':'settings';editing=id?structuredClone(quizzes.find(q=>q.id===id)): {id:crypto.randomUUID(),title:'',description:'',category:'Общие знания',icon:defaultQuizIcon,questions:[{text:'',options:['','','',''],correct:0,seconds:20,explanation:''}],created:Date.now()};setView('editor');savedEditorSnapshot=JSON.stringify(readEditor())}
 function editorMediaBusy() {
@@ -645,7 +648,7 @@ function cinemaHostHtml(video = false) {
   const timer = status !== 'question' || roomPublic.votingClosed ? '' : `<div class="cinema-timer" aria-label="Оставшееся время в секундах">
     <svg viewBox="0 0 104 104" aria-hidden="true"><circle cx="52" cy="52" r="46"/><circle class="cinema-timer-ring" cx="52" cy="52" r="46" pathLength="100"/></svg>
     <span id="host-timer">—</span></div>`;
-  const question = `<header class="cinema-meta"><span class="cinema-chip">Вопрос <strong>${idx + 1}</strong> из ${total}</span>
+  const question = `<header class="cinema-meta ${timer ? 'has-timer' : ''}"><span class="cinema-chip">Вопрос <strong>${idx + 1}</strong> из ${total}</span>
     ${watching ? '' : `<span class="cinema-chip" id="cinema-answer-count">Ответили: <strong>${count}</strong> из ${players}</span>`}${timer}</header>
     <div class="cinema-question ${media ? 'has-photo' : ''} ${revealed ? 'is-revealed' : ''}" style="--option-rows:${media ? options.length : Math.ceil(options.length / 2)}">${media}
       <div class="cinema-question-copy"><h2>${esc(roomPublic.question || '')}</h2><ol class="cinema-options">
@@ -659,42 +662,74 @@ function cinemaHostHtml(video = false) {
 function hostHtml() {
   const status = roomPublic?.status;
   if (status === 'finished' && liveRoom) return cinemaFinalHtml();
+  if (liveRoom && hasStartCountdown(roomPublic)) {
+    return `<div class="live-projector panel cinema-stage cinema-waiting">
+      <div class="cinema-seats" aria-hidden="true"></div>${cinemaBrand()}
+      <div class="cinema-start-countdown"><h1>Викторина начинается</h1><strong id="start-countdown">${countdownSecondsLeft(roomPublic)}</strong></div>
+      <div class="cinema-controls"><button class="button ghost" data-action="fullscreen">На весь экран</button><button class="button ghost" data-action="leave-live">Выйти из комнаты</button></div></div>`;
+  }
   const isVideo = liveRoom?.quiz?.questions[roomPublic?.idx]?.type === 'video';
   return liveRoom && (status === 'lobby' && roomPublic.idx < 0 ||
     !isVideo && ['question', 'reveal'].includes(status)) ? cinemaHostHtml() : legacyHostHtml();
 }
-const finalRevealDuration = 6000;
-let finalReveal = null;
+const startCountdownDuration = 7000;
+const answerDisplayDuration = 6000;
+let scheduledReveal = null;
+let countdownRetryAt = 0;
+
+function hasStartCountdown(room) {
+  return room?.status === 'lobby' && room.idx === -1 && firestoreMillis(room.countdownStartedAt) != null;
+}
+
+function countdownSecondsLeft(room) {
+  const elapsed = Date.now() - firestoreMillis(room.countdownStartedAt);
+  return Math.max(0, Math.min(7, Math.ceil((startCountdownDuration - elapsed) / 1000)));
+}
+
+function startCountdownClock(onElapsed) {
+  const tick = () => {
+    if (!hasStartCountdown(roomPublic)) return;
+    const remaining = countdownSecondsLeft(roomPublic);
+    const label = document.getElementById('start-countdown');
+    if (label) label.textContent = remaining || '…';
+    if (!remaining) onElapsed?.();
+  };
+  liveClock = setInterval(tick, 100);
+  tick();
+}
+
 function startHostClock() {
   if (liveClock) clearInterval(liveClock);
   const lastReveal = view === 'host' && liveRoom && roomPublic?.status === 'reveal' &&
     roomPublic.idx + 1 >= liveRoom.quiz.questions.length;
-  if (!lastReveal) finalReveal = null;
+  const autoAdvance = view === 'host' && roomPublic?.status === 'reveal' &&
+    (lastReveal || liveRoom?.quiz.autoNext === true);
+  if (!autoAdvance) scheduledReveal = null;
   if (view !== 'host' || !roomPublic) return;
-  if (lastReveal) {
+  if (hasStartCountdown(roomPublic)) {
+    startCountdownClock(() => {
+      if (!roomIsReady() || performance.now() < countdownRetryAt) return;
+      countdownRetryAt = performance.now() + 2000;
+      advanceLiveRoom('lobby', -1, () => ({ ...liveQuestionData(0), countdownStartedAt: null }),
+        room => hasStartCountdown(room) && countdownSecondsLeft(room) === 0).catch(liveError);
+    });
+    return;
+  }
+  if (autoAdvance) {
     const { code } = liveRoom, { idx } = roomPublic;
-    if (finalReveal?.code !== code || finalReveal.idx !== idx) {
-      finalReveal = { code, idx, nextAttempt: performance.now() + finalRevealDuration };
+    if (scheduledReveal?.code !== code || scheduledReveal.idx !== idx) {
+      scheduledReveal = { code, idx, nextAttempt: performance.now() + answerDisplayDuration };
     }
-    const reveal = finalReveal;
+    const reveal = scheduledReveal;
     liveClock = setInterval(async () => {
-      if (finalReveal !== reveal || !roomIsReady() || reveal.pending || performance.now() < reveal.nextAttempt) return;
-      const video = document.querySelector('.cinema-video-round video');
+      if (scheduledReveal !== reveal || !roomIsReady() || performance.now() < reveal.nextAttempt) return;
+      const video = document.querySelector('.cinema-video-round .video-stage video');
       if (video && !video.paused && !video.ended) return;
-      reveal.pending = true;
+      reveal.nextAttempt = performance.now() + 2000;
       try {
-        const ref = firebaseDb.collection('rooms').doc(code);
-        await firebaseDb.runTransaction(async transaction => {
-          const current = (await transaction.get(ref)).data()?.public;
-          if (current?.status === 'reveal' && current.idx === idx) {
-            transaction.set(ref, { public: { ...current, status: 'finished' } }, { merge: true });
-          }
-        });
+        await hostNext();
       } catch (error) {
-        reveal.nextAttempt = performance.now() + 3000;
-        if (finalReveal === reveal && roomIsReady()) liveError(error);
-      } finally {
-        reveal.pending = false;
+        if (scheduledReveal === reveal && roomIsReady()) liveError(error);
       }
     }, 500);
     return;
@@ -784,6 +819,8 @@ function playerHtml() {
   const mine = roomAnswers?.[idx];
   const score = `<span class="phone-score">Ваш счёт: <strong>${livePlayerScore()}</strong></span>`;
   if (status === 'lobby') {
+    if (hasStartCountdown(roomPublic)) return mobileRoomHtml('lobby', `<div class="phone-message phone-start-countdown">
+      <h2>Викторина начинается</h2><strong id="start-countdown">${countdownSecondsLeft(roomPublic)}</strong></div>`, exit);
     if (videoPhase === 'watching') return mobileRoomHtml('watching', `${phoneQuestionMeta()}
       <div class="phone-message">${phoneIcon('watching')}<h2>Смотрите на большой экран</h2>
         <p>${videoMode === 'B' ? 'Голосование откроется с началом видео.' : 'Голосование откроется после просмотра.'}</p></div>`, exit);
@@ -823,9 +860,9 @@ function joinHtml() {
       <button class="phone-join-submit" type="button" data-action="join-live">Присоединиться</button>
     </div></div>`, '<a href="#" class="phone-back" data-action="leave-live">Назад</a>');
 }
-document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='room-retry'){retryRoom();return}if(['live-start','live-reveal','live-next','live-finish','live-answer'].includes(a)&&!roomIsReady())return;if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await startLiveQuestion(0);if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer')await submitLiveAnswer(Number(el.dataset.option));if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
+document.addEventListener('click',async e=>{const el=e.target.closest('[data-action]');if(!el)return;const a=el.dataset.action;try{if(a==='room-retry'){retryRoom();return}if(['live-start','live-reveal','live-next','live-finish','live-answer'].includes(a)&&!roomIsReady())return;if(a==='host-game')createLiveRoom(el.dataset.id);if(a==='join-live')joinLiveRoom();if(a==='live-start')await beginLiveQuiz();if(a==='live-reveal')await revealLiveQuestion();if(a==='live-next')await hostNext();if(a==='live-finish')await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});if(a==='live-answer')await submitLiveAnswer(Number(el.dataset.option));if(a==='leave-live'){detachRoom();location.hash='';setView('home')} }catch(err){liveError(err)}});
 /* Access bootstrap renders after Firebase restores the signed-in user. */
-function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||roomPublic?.status!=='question'||!roomIsReady())return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left};tick();liveClock=setInterval(tick,500)}
+function startPlayerClock(){if(liveClock)clearInterval(liveClock);if(view!=='player'||!roomIsReady())return;if(hasStartCountdown(roomPublic)){startCountdownClock();return}if(roomPublic?.status!=='question')return;const tick=()=>{if(roomPublic?.status!=='question')return;const left=Math.max(0,Math.ceil((votingDeadline(roomPublic)-Date.now())/1000)),el=document.getElementById('player-timer');if(el)el.textContent=left};tick();liveClock=setInterval(tick,500)}
 document.addEventListener('click',e=>{const el=e.target.closest('[data-action="fullscreen"]');if(el){const target=document.querySelector('.live-projector');if(target?.requestFullscreen)target.requestFullscreen().catch(()=>toast('Не удалось включить полный экран'))}});
 
 var questionHtmlBeforePhoto=questionHtml;
@@ -1153,9 +1190,62 @@ async function revealLiveQuestion(automatic = false) {
  }
 }
 async function hostNext(){
- if(roomPublic.idx+1>=liveRoom.quiz.questions.length){await firebaseDb.ref('rooms/'+liveRoom.code+'/public').update({status:'finished'});return}
- await startLiveQuestion(roomPublic.idx+1)
+ const idx = roomPublic?.idx;
+ if (roomPublic?.status !== 'reveal') return;
+ const next = idx + 1;
+ await advanceLiveRoom('reveal', idx,
+   () => next >= liveRoom.quiz.questions.length ? { status: 'finished' } : liveQuestionData(next));
 }
+
+const pendingRoomTransitions = new Set();
+async function advanceLiveRoom(status, index, makeUpdate, canAdvance = () => true) {
+ if (!roomIsReady() || liveRoom?.role !== 'host' || roomPublic?.status !== status || roomPublic.idx !== index) return;
+ const { code } = liveRoom;
+ if (pendingRoomTransitions.has(code)) return;
+ const ref = firebaseDb.collection('rooms').doc(code);
+ pendingRoomTransitions.add(code);
+ try {
+  await firebaseDb.runTransaction(async transaction => {
+   const current = (await transaction.get(ref)).data()?.public;
+   if (view !== 'host' || liveRoom?.code !== code || current?.status !== status || current.idx !== index || !canAdvance(current)) return;
+   transaction.set(ref, { public: { ...current, ...makeUpdate() } }, { merge: true });
+  });
+ } finally {
+  pendingRoomTransitions.delete(code);
+ }
+}
+
+async function beginLiveQuiz() {
+ if (!Object.keys(roomPlayers).length) return;
+ await advanceLiveRoom('lobby', -1,
+  () => ({ countdownStartedAt: firebase.firestore.FieldValue.serverTimestamp() }),
+  room => !hasStartCountdown(room));
+}
+
+document.addEventListener('keydown', event => {
+ if (view !== 'host' || liveRoom?.role !== 'host' || !roomIsReady() || !roomPublic ||
+     event.defaultPrevented || event.repeat || event.isComposing ||
+     event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+     event.target.closest?.('input, textarea, select, [contenteditable], [role="dialog"]') ||
+     !['PageDown', 'ArrowRight', 'ArrowDown', 'Enter', ' '].includes(event.key)) return;
+ const screen = document.querySelector('.live-projector');
+ if (!screen || document.getElementById('modal-root')?.childElementCount) return;
+ const { status, videoPhase } = roomPublic;
+ let selector;
+ if (status === 'lobby' && videoPhase === 'watching' && screen.querySelector('video')?.paused) {
+  selector = '[data-video-command="play"]';
+ } else if (status === 'lobby' && !hasStartCountdown(roomPublic)) {
+  selector = '[data-action="live-start"]';
+ } else if (status === 'question') {
+  selector = '[data-action="live-reveal"]';
+ } else if (status === 'reveal') {
+  selector = '[data-action="live-next"]';
+ }
+ const control = selector && screen.querySelector(selector);
+ if (!control || control.disabled) return;
+ event.preventDefault();
+ control.click();
+});
 async function joinLiveRoom(){
  const code = (document.getElementById('room-code')?.value || '').replace(/\D/g, '');
  const nickname = (document.getElementById('player-name')?.value || '').trim();

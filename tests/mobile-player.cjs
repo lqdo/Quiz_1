@@ -87,6 +87,7 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
   await waitFor(all(index => state(index, 'lobby')), 'registered phones wait in the lobby');
   await fit();
   await evaluate("document.querySelector('[data-action=live-start]').click()");
+  await waitFor(all(index => `${doc(index)}.querySelector('#start-countdown') && !${doc(index)}.querySelector('.phone-answer')`), 'phones show the countdown before voting');
   await waitFor(all(index => `${state(index, 'question')} && ${doc(index)}.querySelector('.phone-question-image')`), 'ordinary questions and photos');
   await waitFor(`/^\\d+$/.test(document.getElementById('host-timer')?.textContent) &&
     !document.querySelector('.cinema-timer small') &&

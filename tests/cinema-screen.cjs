@@ -58,9 +58,17 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
       .filter(button => button.getClientRects().length).map(button => button.dataset.action)`), ['live-start']);
     assert.equal(await evaluate("getComputedStyle(document.querySelector('.cinema-seats')).backgroundSize"), '11% 100%');
     await screenshot('cinema-lobby-' + width);
-    await evaluate("document.querySelector('[data-action=live-start]').click()");
+    await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown' });
+    await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown' });
+    await waitFor("document.fullscreenElement?.querySelector('.cinema-start-countdown') && hasStartCountdown(roomPublic)", 'presenter starts countdown in fullscreen');
+    assert.ok(await evaluate("countdownSecondsLeft(roomPublic) >= 6 && !document.querySelector('.cinema-options')"));
     await waitFor("roomPublic.status === 'question' && !!document.querySelector('.cinema-timer-ring')", 'question without photo');
     await fits();
+    assert.ok(await evaluate(`(() => {
+      const screen = document.querySelector('.cinema-stage').getBoundingClientRect();
+      const timer = document.querySelector('.cinema-timer').getBoundingClientRect();
+      return timer.width >= 90 && Math.abs(timer.x + timer.width / 2 - (screen.x + screen.width / 2)) < 3;
+    })()`), 'large, centred question timer');
     await screenshot('cinema-question-' + width);
     await evaluate(`firebaseDb.ref('rooms/516207/public').update({ image:liveRoom.quiz.coverImage,
       question:'Кто отправился за картой облачных дорог, когда исчез свет в башне и город впервые остался без маяка?',
@@ -77,6 +85,16 @@ module.exports = async function ({ evaluate, waitFor, cdp, profile, fs }) {
     assert.equal(await evaluate("document.querySelectorAll('.cinema-options .is-correct').length"), 1);
     await evaluate("document.exitFullscreen()");
     await waitFor("!document.fullscreenElement && getComputedStyle(document.querySelector('.cinema-controls')).display === 'flex'", 'host controls return after fullscreen');
+    if (width === 1920) {
+      assert.equal(await evaluate("roomPublic.status"), 'reveal');
+      await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'PageDown', code: 'PageDown' });
+      await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'PageDown', code: 'PageDown' });
+      await waitFor("roomPublic.status==='question' && roomPublic.idx===1", 'presenter advances manually');
+    } else {
+      await evaluate("liveRoom.quiz.autoNext=true;render()");
+      assert.ok(await evaluate("!!document.querySelector('[data-action=live-next]')"));
+      await waitFor("roomPublic.status==='question' && roomPublic.idx===1", 'enabled auto advance');
+    }
   }
   await evaluate("delete window.QRCode; detachRoom(); setView('home')");
   console.log('PASS cinema lobby, text and photo questions, reveal and fullscreen control visibility at 1920×1080 and 1280×720');
